@@ -14,7 +14,7 @@ use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoAliasDictionaryInter
  * участвует только если по полному имени кандидатов нет.
  * Точное короткое имя при этом не смешивается с длинным вариантом.
  * Обрезанное окончание («тушен» → «тушеная») — только если кандидатов всё ещё нет
- * и такое блюдо ровно одно.
+ * и такое блюдо ровно одно. Хвост не длиннее 3 букв: «карт» не становится «картофель».
  */
 final class SchedulePhotoScopeLexicon
 {
@@ -96,7 +96,8 @@ final class SchedulePhotoScopeLexicon
 
     /**
      * То же число слов слева направо: слово равно или является обрезанным началом
-     * слова блюда (не короче 4 букв). Хотя бы одно слово должно быть короче.
+     * слова блюда (не короче 4 букв, непрочитанный хвост не длиннее 3).
+     * Хотя бы одно слово должно быть короче.
      *
      * @param  list<SchedulePhotoCatalogScopeDishDto>  $scope
      * @return list<SchedulePhotoCatalogScopeDishDto>
@@ -141,11 +142,7 @@ final class SchedulePhotoScopeLexicon
             if ($token === $dishToken) {
                 continue;
             }
-            if (
-                mb_strlen($token, 'UTF-8') >= 4
-                && mb_strlen($dishToken, 'UTF-8') > mb_strlen($token, 'UTF-8')
-                && str_starts_with($dishToken, $token)
-            ) {
+            if ($this->isTruncatedEnding($token, $dishToken)) {
                 $shortened = true;
 
                 continue;
@@ -155,5 +152,20 @@ final class SchedulePhotoScopeLexicon
         }
 
         return $shortened;
+    }
+
+    /**
+     * Слово обрезано на окончание, а не сокращено до произвольного префикса.
+     * «тушен» → «тушеная» (хвост «ая»). «карт» → «картофель» — нет.
+     */
+    private function isTruncatedEnding(string $token, string $dishToken): bool
+    {
+        $tokenLength = mb_strlen($token, 'UTF-8');
+        $endingLength = mb_strlen($dishToken, 'UTF-8') - $tokenLength;
+
+        return $tokenLength >= 4
+            && $endingLength >= 1
+            && $endingLength <= 3
+            && str_starts_with($dishToken, $token);
     }
 }

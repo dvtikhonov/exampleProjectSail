@@ -369,6 +369,22 @@ MD);
     }
 
     #[Test]
+    public function dotted_abbreviation_is_not_treated_as_a_truncated_ending(): void
+    {
+        $lines = $this->retriever('')->retrieve(
+            [new SchedulePhotoObservationRecord('макароны, карт. с зеленью.', ['2026-08-13'])],
+            [
+                $this->dish(8, 'Макароны', 2, 'Гарнир'),
+                $this->dish(9, 'Картофель с зеленью', 2, 'Гарнир'),
+            ],
+        );
+
+        $this->assertCount(1, $lines);
+        $this->assertUnresolved($lines[0], SchedulePhotoLineDecision::NotFound);
+        $this->assertSame('карт. с зеленью', $lines[0]->aliasFragment);
+    }
+
+    #[Test]
     public function partial_comma_list_stays_unresolved_and_names_the_missing_piece(): void
     {
         $lines = $this->retriever('')->retrieve(
