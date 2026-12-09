@@ -81,6 +81,8 @@ final class SchedulePhotoRunAdminMapperTest extends TestCase
                 'suggested_canon' => 'Пюре',
                 'suggested_in_scope' => true,
                 'alias_missing' => false,
+                'split_note' => null,
+                'alias_title' => null,
             ],
         ], $payload['discarded']);
     }

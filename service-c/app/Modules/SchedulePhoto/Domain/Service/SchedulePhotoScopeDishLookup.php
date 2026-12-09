@@ -23,17 +23,34 @@ final class SchedulePhotoScopeDishLookup
      */
     public function findScopeDishName(array $scope, string $dishName): ?string
     {
+        $found = $this->findScopeDishes($scope, $dishName);
+
+        return $found[0]->name ?? null;
+    }
+
+    /**
+     * Все блюда scope с тем же нормализованным ключом.
+     *
+     * Одинаковое имя в двух категориях возвращается двумя элементами,
+     * чтобы retrieval оставил строку неразрешённой.
+     *
+     * @param  list<SchedulePhotoCatalogScopeDishDto>  $scope
+     * @return list<SchedulePhotoCatalogScopeDishDto>
+     */
+    public function findScopeDishes(array $scope, string $dishName): array
+    {
         $needle = $this->aliasDictionary->normalizeKey($dishName);
         if ($needle === '') {
-            return null;
+            return [];
         }
 
+        $found = [];
         foreach ($scope as $dish) {
             if ($this->aliasDictionary->normalizeKey($dish->name) === $needle) {
-                return $dish->name;
+                $found[] = $dish;
             }
         }
 
-        return null;
+        return $found;
     }
 }

@@ -101,6 +101,58 @@ final class CompleteSchedulePhotoOcrRequestTest extends TestCase
         $this->assertTrue($validator->passes(), (string) $validator->errors());
     }
 
+    public function test_accepts_observations_without_entries(): void
+    {
+        $validator = $this->validate([
+            'run_id' => '550e8400-e29b-41d4-a716-446655440000',
+            'observations' => [
+                ['raw_title' => 'Ветчинный', 'dates' => ['2026-08-13', '2026-08-14']],
+                [
+                    'raw_title' => 'Суп',
+                    'dates' => ['2026-08-01'],
+                    'reason' => 'out_of_window',
+                ],
+            ],
+        ]);
+
+        $this->assertTrue($validator->passes(), (string) $validator->errors());
+    }
+
+    public function test_rejects_observations_together_with_entries(): void
+    {
+        $validator = $this->validate([
+            'run_id' => '550e8400-e29b-41d4-a716-446655440000',
+            'observations' => [
+                ['raw_title' => 'Ветчинный', 'dates' => ['2026-08-13']],
+            ],
+            'entries' => [
+                ['raw_title' => 'Пюре', 'dates' => ['2026-08-13']],
+            ],
+        ]);
+
+        $this->assertTrue($validator->fails());
+        $this->assertTrue($validator->errors()->has('observations'));
+    }
+
+    public function test_rejects_observations_above_max_200(): void
+    {
+        $observations = [];
+        for ($i = 0; $i < 201; $i++) {
+            $observations[] = [
+                'raw_title' => 'dish-'.$i,
+                'dates' => ['2026-08-13'],
+            ];
+        }
+
+        $validator = $this->validate([
+            'run_id' => '550e8400-e29b-41d4-a716-446655440000',
+            'observations' => $observations,
+        ]);
+
+        $this->assertTrue($validator->fails());
+        $this->assertTrue($validator->errors()->has('observations'));
+    }
+
     public function test_accepts_boundary_limits(): void
     {
         $dates = [];

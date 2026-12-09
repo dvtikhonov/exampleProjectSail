@@ -14,7 +14,7 @@ use App\Modules\SchedulePhoto\Domain\Record\SchedulePhotoRunRecord;
 interface SchedulePhotoOcrCallbackInterface
 {
     /**
-     * Колбэк sidecar: entries → schedule/match на base_url прогона → matched/issues.
+     * Колбэк sidecar: observations → retrieval, либо старые entries → schedule/match.
      *
      * @throws SchedulePhotoDomainException
      */

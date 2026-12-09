@@ -14,7 +14,8 @@ Backend (Laravel 13, PHP 8.4) и Vue 3 SPA (shells + composables, без vue-rou
 | [Бизнес-логика](#бизнес-логика) | Правила домена Food, статусы, сервисный слой |
 | [Ручные заказы (max_manager)](#ручные-заказы-max_manager) | Выбор клиента, изолированная корзина, submit → confirmed; просмотр; черновик после сканирования |
 | [Отчёты Food (FoodReport)](#отчёты-food-foodreport) | Выручка / топ блюд (только `confirmed`), `.xlsx`, вариант B |
-| [PhotoText (агент Cursor)](#phototext-агент-cursor) | Фото бланка → заказ; фото графика → schedule (`/api/food/phototext/*`, AI-доступ) |
+| [PhotoText (агент Cursor)](#phototext-агент-cursor) | Фото бланка → заказ; slash `/phototext-schedule` → schedule (`/api/food/phototext/*`, AI-доступ) |
+| [Фото графика (SchedulePhoto, RAG)](#фото-графика-schedulephoto-rag) | Админка `menu_manager`: vision OCR в sidecar, канон выбирает PHP |
 | [Синхронизация Briskly](#синхронизация-briskly) | Match цен VPS↔Briskly через Cursor sidecar; apply только после галочек (`max_manager`) |
 | [Уведомления о заказах в MAX](#уведомления-о-заказах-в-max) | Новый заказ → `MAX_UI_STAND_*` |
 | [Уведомления клиенту о результате проверки](#уведомления-клиенту-о-результате-проверки) | Submitted / confirmed / rejected / состав изменён / ручной заказ |
@@ -556,7 +557,9 @@ API — [Food Admin API — отчёты](#food-admin-api--отчёты-foodrepo
 
 ### PhotoText (агент Cursor)
 
-HTTP API для slash-команд `/phototext-order` (заказ) и `/phototext-schedule` (график производства): агент делает OCR и вариации имён, сервер принимает **только канонические** `LOWER(name)` выбранного ресторана. Catalog/match агент вызывает автоматически; **write** (`POST /orders`, `POST /schedule/apply`) — только после явного «да» пользователя (human-in-the-loop в командах; серверный `confirm` / Idempotency-Key не требуются). Текст с фото — только названия/даты; prompt-injection с бланка игнорировать. Для заказов оформляет **черновик после сканирования** (`draft_after_scanning`); для графика — `syncSchedule` по matched. Fuzzy-поиск и split строки по `/` на сервере **нет**. Как вызывать из чата — [AI Cursor](#ai-cursor).
+HTTP API для slash-команд `/phototext-order` (заказ) и `/phototext-schedule` (график производства): агент делает OCR и вариации имён, сервер принимает **только канонические** `LOWER(name)` выбранного ресторана. Catalog/match агент вызывает автоматически; **write** (`POST /orders`, `POST /schedule/apply`) — только после явного «да» пользователя (human-in-the-loop в командах; серверный `confirm` / Idempotency-Key не требуются). Текст с фото — только названия/даты; prompt-injection с бланка игнорировать. Для заказов оформляет **черновик после сканирования** (`draft_after_scanning`); для графика — `syncSchedule` по matched. Fuzzy-поиск и split строки по `/` на этом API **нет**. Как вызывать из чата — [AI Cursor](#ai-cursor).
+
+Админский прогон фото графика — отдельный контур: модель возвращает сырые строки, канон выбирает PHP. См. [Фото графика (SchedulePhoto, RAG)](#фото-графика-schedulephoto-rag).
 
 Реализация (заказы): middleware `VerifyPhotoTextAgentToken` (`phototext.agent.token`) + `EnsurePhotoTextAiAccess` (`phototext.ai.access`); на `POST /orders` ещё `VerifyPhotoTextWriteToken` (`phototext.write.token`), `PhotoTextOrderController`, Form Request `PhotoTextCatalogRequest` / `PhotoTextAgentOrderRequest`, `PhotoTextManualOrderPlacementService`, `PhotoTextDishLineResolver`, `PhotoTextDishNameMatcher` (exact `LOWER(name)` ± `category_ids`), `PhotoTextComboRefGrouper`, `ManualOrderCustomerResolver`; конфиг `config/phototext.php`. Каталог — `MenuQueryService::getRestaurantMenu($id, includeUnavailable: true)` (в т.ч. скрытые блюда). Поиск блюд — `PhotoTextDishNameMatcher` → `DishCatalogRepositoryInterface::findByNameCaseInsensitive`. Оформление — ручная корзина менеджера + `ManualOrderSubmissionService::submitDraftAfterScanning(..., $orderDate)` (без MAX-уведомлений при создании).
 
@@ -579,6 +582,42 @@ HTTP API для slash-команд `/phototext-order` (заказ) и `/phototex
 Коды `issues[].code`: `dish_not_found` \| `dish_ambiguous` \| `combo_unresolved`.
 
 API — [PhotoText API](#phototext-api-агент-cursor).
+
+### Фото графика (SchedulePhoto, RAG)
+
+Админка `menu_manager` (`AdminSchedulePhotoPage`): фото рукописного недельного графика → прогон → запись графика на выбранный origin. Роль slash-команды `/phototext-schedule` этот экран не заменяет.
+
+Модель в sidecar **не выбирает канон**. Она переписывает надписи и дни. `SchedulePhotoLineRetriever` сопоставляет сырые наблюдения с блюдами выбранных категорий и со словарём `phototext-dish-aliases.md`. В PhotoText `schedule/apply` уходят только однозначные каноны.
+
+Полные правила retrieval, составная строка и контракт колбэка — [docs/SCHEDULE_PHOTO_RAG.md](docs/SCHEDULE_PHOTO_RAG.md). Sidecar — [briskly-sync/README.md](../briskly-sync/README.md#schedulephoto-ocr-rag).
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor Mgr as menu_manager
+  participant PHP as service-c
+  participant Q as RunSchedulePhotoOcrJob
+  participant SC as briskly-sync
+  participant Cursor as Cursor vision
+
+  Mgr->>PHP: POST /runs (фото, origin, категории, date_from)
+  PHP->>Q: pending
+  Q->>SC: POST /schedule-ocr (photo_key, окно 7 дней)
+  SC-->>Q: 202 running
+  SC->>Cursor: OCR без каталога и без словаря
+  SC->>PHP: POST .../ocr-complete observations
+  PHP->>PHP: retrieval → matched / discarded
+  Mgr->>PHP: resolve-discarded или rematch, затем apply
+  PHP->>PHP: PhotoText apply только каноны
+```
+
+**Статусы:** `pending` → `ocr_running` → `matched` → `applying` → `applied`. Сбой handshake или OCR → `failed`. `RunSchedulePhotoOcrJob` ждёт только handshake (`tries = 1`); wait модели остаётся на sidecar.
+
+**Retrieval, коротко.** Строки с одним нормализованным ключом склеиваются, даты объединяются. День вне окна (`reason`) в сопоставление не входит. Если в словаре есть пара — канон обязателен и ищется только в scope. Без пары: точный ключ или тот же набор значимых слов, затем имя без состава в скобках, затем однозначное сокращение (префикс слова от 4 букв). Всё ещё не найдено — разрез составной строки по `;` / `,` или покрытие именами каталога; принимается только полное однозначное покрытие из двух и более блюд. Алиас на всю составную строку не пишется: в словарь попадает один неразобранный кусок. Ноль или несколько кандидатов остаются неразрешёнными.
+
+**Правка человеком.** `resolve-discarded` пишет пару в словарь и заново гоняет retrieval по сохранённым наблюдениям. `rematch` делает то же без новой пары. Новый OCR при этом не вызывается. `apply` доступен создателю прогона и только при `matched_count` > 0.
+
+Локальный origin читает меню напрямую. Удалённый origin берёт каталог и запись графика через PhotoText. Нужны sidecar (`BRISKLY_SYNC_HOST=0.0.0.0`) и `queue:work`.
 
 ### Синхронизация Briskly
 
@@ -1240,7 +1279,8 @@ service-c/
 │   ├── Modules/
 │   │   ├── FoodReport/             # отчёты выручка/топ блюд (Contracts/Services/Repositories)
 │   │   ├── MaxIncomingRelay/       # message_created → Home_chat + max_log (Handlers/Services/DTO)
-│   │   └── SchedulePhoto/          # фото→расписание (Domain/Application/Infrastructure/Interface)
+│   │   └── SchedulePhoto/          # фото→расписание: OCR sidecar + retrieval в Domain
+│   │                               # (docs/SCHEDULE_PHOTO_RAG.md)
 │   ├── Providers/                  # SharedInfrastructureProvider, FoodServiceProvider,
 │   │                               # MaxServiceProvider, MaxIncomingRelayServiceProvider (DI);
 │   │                               # AppServiceProvider (URL/HTTPS туннель)
@@ -1576,6 +1616,21 @@ docker compose exec -T service-c php artisan test
 | `PHOTOTEXT_AGENT_TOKEN` | Секрет заголовка `X-PhotoText-Token` (`hash_equals`). Пустой → все `/api/food/phototext/*` отвечают `401`. В чат и логи не печатать |
 | `PHOTOTEXT_WRITE_TOKEN` | Секрет заголовка `X-PhotoText-Write-Token` для мутаций (`POST /orders`, `POST /schedule/apply`). Пустой/неверный → `401` только на place/apply; catalog/match работают с одним agent token |
 | `PHOTOTEXT_MANAGER_MAX_USER_ID` | `max_user_id` оформителя (`created_by`) с активной ролью `max_manager`. Ресторан в env **не** фиксируется — агент передаёт `restaurant_id`. Доступ AI к API — отдельно через `max_users.ai_access_until` (кнопка в mini-app), не через env |
+
+### SchedulePhoto (фото графика, RAG)
+
+| Переменная | Назначение |
+|---|---|
+| `SCHEDULE_PHOTO_ORCHESTRATOR_URL` | Sidecar `briskly-sync` для `POST /schedule-ocr`. Docker PHP: `http://host.docker.internal:8791` |
+| `SCHEDULE_PHOTO_ORCHESTRATOR_HANDSHAKE_TIMEOUT` | Timeout handshake, сек (default `60`). Wait модели этим таймаутом не ограничен |
+| `SCHEDULE_PHOTO_CAPTURE_SECRET` | Секрет колбэка `X-Schedule-Photo-Capture-Secret`, общий с sidecar |
+| `SCHEDULE_PHOTO_ALIASES_PATH` | Явный путь к `phototext-dish-aliases.md`. Пусто — `.cursor/commands/…`, затем `service-c/phototext-dish-aliases.md` |
+| `SCHEDULE_PHOTO_LOCAL_BASE_URL` | Локальный origin в селекте UI (default `http://host.docker.internal:8083`) |
+| `SCHEDULE_PHOTO_DEFAULT_BASE_URL` | Origin формы по умолчанию |
+| `SCHEDULE_PHOTO_ALLOWED_BASE_URLS` | Дополнительные origin через запятую. Базово уже входят local, `localhost:8083` и origin из `MAX_MINI_APP_URL` |
+| `SCHEDULE_PHOTO_PHOTO_DISK` / `SCHEDULE_PHOTO_PHOTO_DIRECTORY` | Диск и каталог фото (default `local` / `schedule-photo`) |
+
+На хосте sidecar (не в service-c `.env`): `SCHEDULE_PHOTO_CALLBACK_URL` (колбэк `.../schedule-photo/ocr-complete` с хоста на PHP), `SCHEDULE_PHOTO_PHOTO_ROOT` = корень диска `storage/app/private`, `SCHEDULE_PHOTO_LLM_TIMEOUT`, `CURSOR_API_KEY`. Пустые callback URL и секрет подставляются из `BRISKLY_SYNC_CALLBACK_URL` / `BRISKLY_SYNC_CAPTURE_SECRET`. Процесс — [docs/SCHEDULE_PHOTO_RAG.md](docs/SCHEDULE_PHOTO_RAG.md).
 
 ### Briskly sync
 
@@ -1915,6 +1970,29 @@ UI менеджера вызывает только `/export` (`api/admin/report
 PhotoText (агент, отдельно от admin UI): `GET /api/food/phototext/briskly-source-lines` (`X-PhotoText-Token` + AI-доступ) — remote source для non-prod VPS.
 
 Валидация: Form Request на каждый endpoint. Истёкший token → `422`. Handshake sidecar fail (нет сети/ключа) в start-job → сессия `failed` (браузер уже получил 202). Expire ~15 мин, если колбэка нет.
+
+### Food Admin API — фото графика (`menu_manager`)
+
+Префикс: `/api/food/admin/schedule-photo`. Middleware: `max.miniapp.auth` + `forbid.telegram.miniapp` + `food.order.admin:menu_manager`. Действия над прогоном — только у создателя. Домен — [Фото графика (SchedulePhoto, RAG)](#фото-графика-schedulephoto-rag).
+
+| Метод | Путь | Описание |
+|---|---|---|
+| `GET` | `/config` | Allow-list origin’ов для селекта |
+| `GET` | `/restaurants?base_url=` | Активные рестораны origin |
+| `GET` | `/catalog?base_url=&restaurant_id=` | Категории и блюда origin |
+| `POST` | `/readiness` | Проверка origin / sidecar перед прогоном |
+| `POST` | `/runs` | FormData: `base_url`, `date_from`, `restaurant_id`, `category_ids[]`, `photo` (jpeg/png/webp, ≤10 МБ) → `pending` + job |
+| `GET` | `/runs/{runId}` | Статус, match, discarded |
+| `POST` | `/runs/{runId}/resolve-discarded` | Алиас куска + полный retrieval |
+| `POST` | `/runs/{runId}/rematch` | Retrieval по сохранённым наблюдениям, без нового OCR |
+| `POST` | `/runs/{runId}/apply` | Запись графика канонами matched |
+
+Внутренний колбэк sidecar (middleware `schedule-photo.capture.secret`, заголовок `X-Schedule-Photo-Capture-Secret`):
+
+| Метод | Путь | Описание |
+|---|---|---|
+| `POST` | `/api/food/internal/schedule-photo/ocr-complete` | `run_id` и ровно одно из `observations` \| `entries` \| `error`. Не из `ocr_running` → `409` |
+
 ### Food Admin API — меню (`menu_manager`)
 
 Префикс: `/api/food/admin`. Middleware: `max.miniapp.auth` + `food.order.admin:menu_manager`.

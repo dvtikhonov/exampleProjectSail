@@ -6,16 +6,24 @@ namespace App\Modules\SchedulePhoto\Application\UseCase\Catalog;
 
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoCatalogScopeBuilderInterface;
 use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoCatalogScopeDishDto;
+use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoRemoteCatalogDto;
+use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoLocalMenuCatalogInterface;
 use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoPhotoTextClientInterface;
 use App\Modules\SchedulePhoto\Domain\Exception\SchedulePhotoDomainException;
+use App\Modules\SchedulePhoto\Domain\Support\SchedulePhotoLocalHosts;
 
 /**
- * Собирает список блюд scope из каталога PhotoText на выбранном BASE_URL.
+ * Собирает список блюд scope из каталога выбранного origin.
+ *
+ * Локальный origin читает меню Food напрямую: сохранение алиаса и повторное
+ * сопоставление не зависят от PhotoText HTTP и флага «Вкл. доступ AI».
+ * Удалённый origin по-прежнему берёт каталог через PhotoText.
  */
 final class SchedulePhotoCatalogScopeBuilder implements SchedulePhotoCatalogScopeBuilderInterface
 {
     public function __construct(
         private readonly SchedulePhotoPhotoTextClientInterface $photoText,
+        private readonly ?SchedulePhotoLocalMenuCatalogInterface $localMenu = null,
     ) {}
 
     /**
@@ -32,7 +40,7 @@ final class SchedulePhotoCatalogScopeBuilder implements SchedulePhotoCatalogScop
             $wanted[(int) $id] = true;
         }
 
-        $catalog = $this->photoText->getCatalog($baseUrl, $restaurantId);
+        $catalog = $this->catalogForOrigin($baseUrl, $restaurantId);
         if ($catalog->restaurantId !== $restaurantId) {
             throw new SchedulePhotoDomainException('Ресторан не найден на выбранном сервере.', 422);
         }
@@ -72,5 +80,17 @@ final class SchedulePhotoCatalogScopeBuilder implements SchedulePhotoCatalogScop
         }
 
         return $scope;
+    }
+
+    /**
+     * Локальный хост — меню из базы. Иначе PhotoText на выбранном origin.
+     */
+    private function catalogForOrigin(string $baseUrl, int $restaurantId): SchedulePhotoRemoteCatalogDto
+    {
+        if ($this->localMenu !== null && SchedulePhotoLocalHosts::isLocalOrigin($baseUrl)) {
+            return $this->localMenu->getCatalog($restaurantId);
+        }
+
+        return $this->photoText->getCatalog($baseUrl, $restaurantId);
     }
 }

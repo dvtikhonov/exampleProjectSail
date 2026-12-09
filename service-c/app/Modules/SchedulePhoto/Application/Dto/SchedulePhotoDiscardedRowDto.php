@@ -6,6 +6,8 @@ namespace App\Modules\SchedulePhoto\Application\Dto;
 
 /**
  * Строка discarded (LLM до match): raw_title, reason, даты с фото.
+ *
+ * note и alias_title появляются, когда строка — список блюд и целиком не режется.
  */
 readonly class SchedulePhotoDiscardedRowDto
 {
@@ -16,17 +18,27 @@ readonly class SchedulePhotoDiscardedRowDto
         public string $rawTitle,
         public string $reason,
         public array $dates = [],
+        public ?string $note = null,
+        public ?string $aliasTitle = null,
     ) {}
 
     /**
-     * @return array{raw_title: string, reason: string, dates: list<string>}
+     * @return array{raw_title: string, reason: string, dates: list<string>, note?: string, alias_title?: string}
      */
     public function toArray(): array
     {
-        return [
+        $payload = [
             'raw_title' => $this->rawTitle,
             'reason' => $this->reason,
             'dates' => $this->dates,
         ];
+        if ($this->note !== null && $this->note !== '') {
+            $payload['note'] = $this->note;
+        }
+        if ($this->aliasTitle !== null && $this->aliasTitle !== '') {
+            $payload['alias_title'] = $this->aliasTitle;
+        }
+
+        return $payload;
     }
 }

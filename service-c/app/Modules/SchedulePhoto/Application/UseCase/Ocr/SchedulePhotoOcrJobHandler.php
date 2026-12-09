@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\SchedulePhoto\Application\UseCase\Ocr;
 
-use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoCatalogScopeBuilderInterface;
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoOcrJobInterface;
 use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoOcrStartDto;
 use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoRunPatchDto;
-use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoAliasesReaderInterface;
 use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoOcrOrchestratorInterface;
 use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoPhotoStoreInterface;
 use App\Modules\SchedulePhoto\Domain\Enum\SchedulePhotoRunStatus;
@@ -26,8 +24,6 @@ final class SchedulePhotoOcrJobHandler implements SchedulePhotoOcrJobInterface
         private readonly SchedulePhotoRunRepositoryInterface $runs,
         private readonly SchedulePhotoOcrOrchestratorInterface $ocrOrchestrator,
         private readonly SchedulePhotoPhotoStoreInterface $photoStore,
-        private readonly SchedulePhotoAliasesReaderInterface $aliasesReader,
-        private readonly SchedulePhotoCatalogScopeBuilderInterface $catalogScope,
     ) {}
 
     /**
@@ -109,7 +105,6 @@ final class SchedulePhotoOcrJobHandler implements SchedulePhotoOcrJobInterface
             throw new SchedulePhotoDomainException('У прогона нет сохранённого фото.', 422);
         }
 
-        $scope = $this->catalogScope->build($run->baseUrl, $run->restaurantId, $run->categoryIds);
         $photoKey = $this->photoStore->relativeKey($run->photoPath);
 
         $this->ocrOrchestrator->start(new SchedulePhotoOcrStartDto(
@@ -119,8 +114,6 @@ final class SchedulePhotoOcrJobHandler implements SchedulePhotoOcrJobInterface
             dateTo: $run->dateTo,
             restaurantId: $run->restaurantId,
             categoryIds: $run->categoryIds,
-            catalogScope: $scope,
-            aliasesMarkdown: $this->aliasesReader->readMarkdown(),
             photoMimeType: $this->photoStore->mimeType($run->photoPath),
         ));
     }

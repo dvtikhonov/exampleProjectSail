@@ -14,6 +14,7 @@ use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoDiscardedResolve
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoOcrCallbackInterface;
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoOcrJobInterface;
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoReadinessCheckerInterface;
+use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoRematchInterface;
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoRunAccessInterface;
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoRunApplyInterface;
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoUiOriginConfigBuilderInterface;
@@ -23,6 +24,7 @@ use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoAliasesReaderInterfa
 use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoAliasesWriterInterface;
 use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoIdGeneratorInterface;
 use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoLocalAiAccessInterface;
+use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoLocalMenuCatalogInterface;
 use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoOcrOrchestratorInterface;
 use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoOcrQueueInterface;
 use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoPhotoStoreInterface;
@@ -37,12 +39,14 @@ use App\Modules\SchedulePhoto\Application\UseCase\Discarded\SchedulePhotoDiscard
 use App\Modules\SchedulePhoto\Application\UseCase\Ocr\SchedulePhotoOcrCompleter;
 use App\Modules\SchedulePhoto\Application\UseCase\Ocr\SchedulePhotoOcrJobHandler;
 use App\Modules\SchedulePhoto\Application\UseCase\Readiness\SchedulePhotoReadinessChecker;
+use App\Modules\SchedulePhoto\Application\UseCase\Rematch\SchedulePhotoRematcher;
 use App\Modules\SchedulePhoto\Application\UseCase\Start\SchedulePhotoRunAccess;
 use App\Modules\SchedulePhoto\Application\UseCase\Start\SchedulePhotoRunStarter;
 use App\Modules\SchedulePhoto\Domain\Repository\SchedulePhotoRunRepositoryInterface;
 use App\Modules\SchedulePhoto\Domain\Support\SchedulePhotoOriginAllowList;
 use App\Modules\SchedulePhoto\Infrastructure\Dictionary\MarkdownSchedulePhotoAliasDictionary;
 use App\Modules\SchedulePhoto\Infrastructure\FoodMax\FoodMaxSchedulePhotoLocalAiAccess;
+use App\Modules\SchedulePhoto\Infrastructure\FoodMax\FoodMaxSchedulePhotoLocalMenuCatalog;
 use App\Modules\SchedulePhoto\Infrastructure\Http\HttpSchedulePhotoOcrOrchestrator;
 use App\Modules\SchedulePhoto\Infrastructure\Http\HttpSchedulePhotoPhotoTextClient;
 use App\Modules\SchedulePhoto\Infrastructure\Http\HttpSchedulePhotoPhotoTextProbe;
@@ -174,6 +178,11 @@ class SchedulePhotoServiceProvider extends ServiceProvider
         );
 
         $this->app->bind(
+            SchedulePhotoLocalMenuCatalogInterface::class,
+            FoodMaxSchedulePhotoLocalMenuCatalog::class,
+        );
+
+        $this->app->bind(
             SchedulePhotoCatalogScopeBuilderInterface::class,
             SchedulePhotoCatalogScopeBuilder::class,
         );
@@ -227,6 +236,11 @@ class SchedulePhotoServiceProvider extends ServiceProvider
         $this->app->bind(
             SchedulePhotoRunApplyInterface::class,
             SchedulePhotoRunApplier::class,
+        );
+
+        $this->app->bind(
+            SchedulePhotoRematchInterface::class,
+            SchedulePhotoRematcher::class,
         );
 
         $this->app->bind(

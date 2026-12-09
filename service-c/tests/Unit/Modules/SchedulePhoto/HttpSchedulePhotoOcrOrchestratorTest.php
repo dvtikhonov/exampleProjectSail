@@ -6,7 +6,6 @@ namespace Tests\Unit\Modules\SchedulePhoto;
 
 use App\Contracts\Shared\HttpClientInterface;
 use App\DTO\Shared\HttpResponseDto;
-use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoCatalogScopeDishDto;
 use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoOcrStartDto;
 use App\Modules\SchedulePhoto\Domain\Exception\SchedulePhotoDomainException;
 use App\Modules\SchedulePhoto\Infrastructure\Http\HttpSchedulePhotoOcrOrchestrator;
@@ -85,15 +84,6 @@ final class HttpSchedulePhotoOcrOrchestratorTest extends TestCase
             dateTo: '2026-08-19',
             restaurantId: 1,
             categoryIds: [2],
-            catalogScope: [
-                new SchedulePhotoCatalogScopeDishDto(
-                    id: 1,
-                    name: 'Пюре',
-                    categoryId: 2,
-                    categoryName: 'Гарнир',
-                ),
-            ],
-            aliasesMarkdown: '| пюре | Картофельное пюре |',
             photoMimeType: 'image/jpeg',
         );
     }

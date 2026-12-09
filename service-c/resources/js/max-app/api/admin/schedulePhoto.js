@@ -46,6 +46,8 @@ const BASE = '/food/admin/schedule-photo';
  * @property {string|null} [suggested_canon]
  * @property {boolean} [suggested_in_scope]
  * @property {boolean} [alias_missing]
+ * @property {string|null} [split_note] список блюд в одной строке, целиком не разрезан
+ * @property {string|null} [alias_title] кусок, на который запишется алиас
  */
 
 /**
@@ -79,6 +81,8 @@ const BASE = '/food/admin/schedule-photo';
  * @property {number} created_by_max_user_id
  * @property {SchedulePhotoMatchResult|null} match_result
  * @property {SchedulePhotoDiscarded[]} discarded
+ * @property {Array<{ raw_title: string, dates: string[], reason?: string|null }>|null} [observations]
+ *   null — старый прогон без сохранённых строк фото, повторное сопоставление недоступно
  * @property {SchedulePhotoCatalogScopeDish[]|null} [catalog_scope] null — каталог не собран
  * @property {string|null} [catalog_error] текст сбоя каталога; null — scope собран
  * @property {string|null} error_message
@@ -254,9 +258,23 @@ export async function applySchedulePhotoRun(runId) {
 }
 
 /**
+ * POST /api/food/admin/schedule-photo/runs/{runId}/rematch
+ * Повторное сопоставление сохранённых наблюдений. Тело пустое.
+ *
+ * @param {string} runId
+ * @returns {Promise<SchedulePhotoRun>}
+ */
+export async function rematchSchedulePhotoRun(runId) {
+    const { data } = await client.post(`${BASE}/runs/${runId}/rematch`);
+
+    return data;
+}
+
+/**
  * POST /api/food/admin/schedule-photo/runs/{runId}/resolve-discarded
- * Канон из алиаса (dish_name пусто) или явный dish_name + даты → rematch.
- * При soft-fail записи словаря — 200 + опциональное alias_persist_error.
+ * Канон из алиаса (dish_name пусто) или явный dish_name + даты.
+ * Ручной dish_name пишется в словарь до полного rematch.
+ * Сбой записи словаря не запускает сопоставление.
  *
  * @param {string} runId
  * @param {{
@@ -264,7 +282,7 @@ export async function applySchedulePhotoRun(runId) {
  *   dates: string[],
  *   dishName?: string|null,
  * }} params
- * @returns {Promise<SchedulePhotoRun & { alias_persist_error?: string }>}
+ * @returns {Promise<SchedulePhotoRun>}
  */
 export async function resolveSchedulePhotoDiscarded(runId, { rawTitle, dates, dishName = null }) {
     /** @type {Record<string, unknown>} */

@@ -2,7 +2,7 @@
 /**
  * Фото графика: форма → готовность PhotoText/sidecar → OCR → сводка matched + Issues → confirm apply.
  */
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import AppSearchSelect from '../../components/AppSearchSelect.vue';
 import AppSelect from '../../components/AppSelect.vue';
 import { useSchedulePhoto } from '../../composables/useSchedulePhoto';
@@ -57,12 +57,16 @@ const {
     resolvingDiscarded,
     resolveDiscardedError,
     discardedResolveDishName,
+    rematching,
+    rematchError,
+    hasSavedObservations,
     hasUnresolvedRows,
     hasMatchResult,
     isZeroMatchStop,
     isPartialMatch,
     canStart,
     canApply,
+    canRematch,
     formLocked,
     loadCatalog,
     reloadCategories,
@@ -77,6 +81,7 @@ const {
     stopOcrPoll,
     resumeOcrPoll,
     confirmApply,
+    rematchRun,
     cancelMatch,
     resetForNewRun,
     setDiscardedResolveDishName,
@@ -114,6 +119,15 @@ const matchedCountLabel = computed(() => {
 
 onMounted(() => {
     loadCatalog();
+});
+
+watch(resolvingDiscarded, (busy, wasBusy) => {
+    if (wasBusy && !busy) {
+        void nextTick(() => {
+            document.getElementById('schedule-photo-issues-heading')
+                ?.scrollIntoView({ block: 'nearest' });
+        });
+    }
 });
 
 /**
@@ -581,99 +595,13 @@ function onResetForNewRun() {
                 >
                     Нет matched позиций — запись графика недоступна. Исправьте каталог или фото и перезапустите.
                 </div>
-
-                <ul
-                    v-else
-                    class="divide-y divide-gray-100 rounded-xl border border-gray-100"
-                >
-                    <li
-                        v-for="item in matchedItems"
-                        :key="`${item.dish_id}-${item.raw_title}`"
-                        class="px-3 py-2.5 text-sm"
-                    >
-                        <div class="font-medium text-gray-900">
-                            {{ item.dish_name }}
-                        </div>
-                        <div class="mt-0.5 text-xs text-max-muted">
-                            {{ item.category_name }}
-                            <template v-if="item.raw_title && item.raw_title !== item.dish_name">
-                                · с фото: «{{ item.raw_title }}»
-                            </template>
-                        </div>
-                        <div class="mt-1 text-xs text-gray-700">
-                            Даты: {{ formatDatesList(item.dates) }}
-                        </div>
-                    </li>
-                </ul>
             </section>
 
             <section
-                v-if="hasMatchResult"
+                v-if="hasMatchResult && (issuesAmbiguous.length > 0 || issuesOther.length > 0 || discarded.length > 0)"
+                id="schedule-photo-issues-heading"
                 class="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm"
-                aria-labelledby="schedule-photo-issues-heading"
             >
-                <div class="mb-3">
-                    <h2
-                        id="schedule-photo-issues-heading"
-                        class="text-sm font-semibold text-gray-900"
-                    >
-                        Issues
-                        <span
-                            v-if="hasUnresolvedRows"
-                            class="ml-1 font-normal text-max-muted"
-                        >
-                            (matcher {{ issues.length }} · отброшено {{ discarded.length }})
-                        </span>
-                    </h2>
-                    <p class="mt-0.5 text-xs text-max-muted">
-                        Не редактируются в v1 и не попадают в apply. Резолв — поправить каталог/фото и перезапустить.
-                    </p>
-                </div>
-
-                <p
-                    v-if="!hasUnresolvedRows"
-                    class="rounded-xl border border-dashed border-gray-200 bg-gray-50 px-3 py-2.5 text-sm text-max-muted"
-                >
-                    Проблемных строк нет.
-                </p>
-
-                <div
-                    v-if="issuesNotFound.length > 0"
-                    class="mb-4"
-                >
-                    <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-max-muted">
-                        Не найдено в каталоге ({{ issuesNotFound.length }})
-                    </h3>
-                    <ul class="divide-y divide-gray-100 rounded-xl border border-rose-100 bg-rose-50/30">
-                        <li
-                            v-for="issue in issuesNotFound"
-                            :key="`not-found-${issue.raw_title}-${issue.code}-${(issue.dates || []).join(',')}`"
-                            class="px-3 py-2.5 text-sm"
-                        >
-                            <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                                <span class="font-medium text-gray-900">
-                                    «{{ issue.raw_title }}»
-                                </span>
-                                <span class="rounded bg-rose-100 px-1.5 py-0.5 text-xs text-rose-800">
-                                    {{ issueCodeLabel(issue.code) }}
-                                </span>
-                            </div>
-                            <p class="mt-0.5 text-xs text-max-muted">
-                                {{ issue.message }}
-                            </p>
-                            <p
-                                v-if="issue.dates?.length"
-                                class="mt-1 text-xs text-gray-700"
-                            >
-                                Даты: {{ formatDatesList(issue.dates) }}
-                            </p>
-                            <p class="mt-1 text-xs text-rose-700/80">
-                                Не в apply
-                            </p>
-                        </li>
-                    </ul>
-                </div>
-
                 <div
                     v-if="issuesAmbiguous.length > 0"
                     class="mb-4"
@@ -752,8 +680,9 @@ function onResetForNewRun() {
                     <p class="mb-2 text-xs text-max-muted">
                         OCR/агент не включил строку в entries (0 или &gt;1 кандидат до POST).
                         <template v-if="!runCatalogError">
-                            Можно выбрать канон по алиасу или вручную из каталога.
-                            При ручном выборе новая пара сохранится в phototext-dish-aliases.md.
+                        Можно выбрать канон по алиасу или вручную из каталога.
+                        При ручном выборе новая пара сохранится в phototext-dish-aliases.md,
+                        после этого список отброшенных берётся из обновлённого прогона.
                         </template>
                         В график попадают только дни с фото, не всё окно прогона.
                     </p>
@@ -826,7 +755,7 @@ function onResetForNewRun() {
                                                     type="checkbox"
                                                     class="rounded border-gray-300 text-max-primary focus:ring-max-primary/30"
                                                     :checked="isDiscardedDateSelected(row.raw_title, date)"
-                                                    :disabled="resolvingDiscarded || applied"
+                                                    :disabled="resolvingDiscarded || rematching || applied"
                                                     @change="onDiscardedDateCheckChange(row.raw_title, date, $event)"
                                                 >
                                                 {{ formatDateChip(date) }}
@@ -845,11 +774,18 @@ function onResetForNewRun() {
                                         placeholder="Выберите блюдо из каталога"
                                         search-placeholder="Поиск по названию или категории"
                                         empty-text="Блюд не найдено"
-                                        :disabled="resolvingDiscarded || applied"
+                                        :disabled="resolvingDiscarded || rematching || applied || (Boolean(row.split_note) && !row.alias_title)"
                                         @update:model-value="setDiscardedResolveDishName(row.raw_title, $event)"
                                     />
                                     <p
-                                        v-if="row.alias_missing && discardedResolveDishName[row.raw_title]"
+                                        v-if="row.alias_missing && row.alias_title && discardedResolveDishName[row.raw_title]"
+                                        class="mt-1 font-mono text-[11px] text-max-muted"
+                                    >
+                                        В словарь только «{{ row.alias_title }}»:
+                                        {{ aliasMarkdownSnippet(row) }}
+                                    </p>
+                                    <p
+                                        v-else-if="row.alias_missing && !row.split_note && discardedResolveDishName[row.raw_title]"
                                         class="mt-1 font-mono text-[11px] text-max-muted"
                                     >
                                         В словарь:
@@ -860,12 +796,16 @@ function onResetForNewRun() {
                                 <button
                                     type="button"
                                     class="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-                                    :disabled="resolvingDiscarded || applied
+                                    :disabled="resolvingDiscarded || rematching || applied
                                         || datesForResolve(row).length === 0
+                                        || (Boolean(row.split_note) && !row.alias_title)
                                         || (!row.suggested_in_scope && !(discardedResolveDishName[row.raw_title] || '').trim())"
                                     @click="resolveDiscardedRow(row)"
                                 >
-                                    <template v-if="row.suggested_in_scope">
+                                    <template v-if="row.alias_title">
+                                        Сохранить алиас для «{{ row.alias_title }}»
+                                    </template>
+                                    <template v-else-if="row.suggested_in_scope">
                                         Выбрать по алиасу
                                     </template>
                                     <template v-else>
@@ -902,7 +842,13 @@ function onResetForNewRun() {
                     <template v-else>
                         (пустой match).
                     </template>
-                    Кнопка «Записать» недоступна — исправьте каталог или фото и перезапустите.
+                    Кнопка «Записать» недоступна.
+                    <template v-if="hasSavedObservations">
+                        Исправьте алиас или каталог и нажмите «Сопоставить снова» — OCR заново не запускается.
+                    </template>
+                    <template v-else>
+                        Исправьте каталог или фото и перезапустите.
+                    </template>
                 </div>
 
                 <div
@@ -916,6 +862,14 @@ function onResetForNewRun() {
                 </div>
 
                 <div
+                    v-if="rematchError"
+                    class="mt-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+                    role="alert"
+                >
+                    {{ rematchError }}
+                </div>
+
+                <div
                     v-if="applyError"
                     class="mt-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
                     role="alert"
@@ -923,7 +877,29 @@ function onResetForNewRun() {
                     {{ applyError }}
                 </div>
 
+                <p
+                    v-if="!hasSavedObservations"
+                    class="mt-2 text-xs text-max-muted"
+                >
+                    Повторное сопоставление недоступно: у прогона нет сохранённых строк фото.
+                </p>
+                <p
+                    v-else
+                    class="mt-2 text-xs text-max-muted"
+                >
+                    «Сопоставить снова» не запускает OCR и не записывает график.
+                </p>
+
                 <div class="mt-3 flex flex-wrap gap-2">
+                    <button
+                        v-if="hasSavedObservations"
+                        type="button"
+                        class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-900 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        :disabled="!canRematch"
+                        @click="rematchRun"
+                    >
+                        {{ rematching ? 'Сопоставление…' : 'Сопоставить снова' }}
+                    </button>
                     <button
                         v-if="!isZeroMatchStop"
                         type="button"
@@ -936,7 +912,7 @@ function onResetForNewRun() {
                     <button
                         type="button"
                         class="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-900 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
-                        :disabled="scheduleApplying || running"
+                        :disabled="scheduleApplying || running || rematching || resolvingDiscarded"
                         @click="cancelMatch"
                     >
                         {{ isZeroMatchStop ? 'Закрыть результат' : 'Отмена' }}
@@ -980,7 +956,7 @@ function onResetForNewRun() {
                 >
                     Оставшиеся вне БД: issues {{ issues.length }}
                     (не найдено {{ issuesNotFound.length }}, неоднозначно {{ issuesAmbiguous.length }})
-                    · отброшенные {{ discarded.length }}. См. блок Issues выше.
+                    · отброшенные {{ discarded.length }}.
                 </div>
             </section>
         </div>

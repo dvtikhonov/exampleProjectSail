@@ -8,6 +8,7 @@ use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoDiscardedRowDto;
 use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoRunCreateDto;
 use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoRunPatchDto;
 use App\Modules\SchedulePhoto\Domain\Enum\SchedulePhotoRunStatus;
+use App\Modules\SchedulePhoto\Domain\Record\SchedulePhotoObservationRecord;
 use App\Modules\SchedulePhoto\Domain\Record\SchedulePhotoRunRecord;
 use App\Modules\SchedulePhoto\Domain\Repository\SchedulePhotoRunRepositoryInterface;
 use InvalidArgumentException;
@@ -41,6 +42,7 @@ final class EloquentSchedulePhotoRunRepository implements SchedulePhotoRunReposi
                 static fn (SchedulePhotoDiscardedRowDto $row): array => $row->toArray(),
                 $dto->discarded,
             )),
+            'observations' => null,
             'error_message' => $dto->errorMessage,
         ]);
 
@@ -134,6 +136,14 @@ final class EloquentSchedulePhotoRunRepository implements SchedulePhotoRunReposi
         }
         if ($dto->hasErrorMessage()) {
             $fill['error_message'] = $dto->errorMessage;
+        }
+        if ($dto->hasObservations()) {
+            $fill['observations'] = $dto->observations === null
+                ? null
+                : array_values(array_map(
+                    static fn (SchedulePhotoObservationRecord $row): array => $row->toArray(),
+                    $dto->observations,
+                ));
         }
         if ($fill === []) {
             return [];

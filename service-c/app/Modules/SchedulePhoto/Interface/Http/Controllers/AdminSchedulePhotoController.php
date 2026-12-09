@@ -9,6 +9,7 @@ use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoAdminRunInterfac
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoAdminViewBuilderInterface;
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoDiscardedResolverInterface;
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoReadinessCheckerInterface;
+use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoRematchInterface;
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoRunApplyInterface;
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoUiOriginConfigBuilderInterface;
 use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoRemoteCatalogCategoryDto;
@@ -21,6 +22,7 @@ use App\Modules\SchedulePhoto\Interface\Http\Mappers\SchedulePhotoRunAdminMapper
 use App\Modules\SchedulePhoto\Interface\Http\Requests\ApplySchedulePhotoRunRequest;
 use App\Modules\SchedulePhoto\Interface\Http\Requests\ListSchedulePhotoCatalogRequest;
 use App\Modules\SchedulePhoto\Interface\Http\Requests\ListSchedulePhotoRestaurantsRequest;
+use App\Modules\SchedulePhoto\Interface\Http\Requests\RematchSchedulePhotoRunRequest;
 use App\Modules\SchedulePhoto\Interface\Http\Requests\ResolveSchedulePhotoDiscardedRequest;
 use App\Modules\SchedulePhoto\Interface\Http\Requests\SchedulePhotoReadinessRequest;
 use App\Modules\SchedulePhoto\Interface\Http\Requests\StartSchedulePhotoRunRequest;
@@ -40,6 +42,7 @@ class AdminSchedulePhotoController extends Controller
         private readonly SchedulePhotoAdminRunInterface $runs,
         private readonly SchedulePhotoRunApplyInterface $applyRuns,
         private readonly SchedulePhotoDiscardedResolverInterface $discarded,
+        private readonly SchedulePhotoRematchInterface $rematcher,
         private readonly SchedulePhotoPhotoTextClientInterface $photoText,
         private readonly SchedulePhotoAdminViewBuilderInterface $adminView,
         private readonly SchedulePhotoUiOriginConfigBuilderInterface $uiOrigins,
@@ -158,12 +161,20 @@ class AdminSchedulePhotoController extends Controller
     public function resolveDiscarded(ResolveSchedulePhotoDiscardedRequest $request, string $runId): JsonResponse
     {
         $result = $this->discarded->resolveDiscarded($request->toDto($runId), $this->actorMaxUserId($request));
-        $payload = $this->adminJson($result->run);
-        if ($result->aliasPersistError !== null && $result->aliasPersistError !== '') {
-            $payload['alias_persist_error'] = $result->aliasPersistError;
-        }
 
-        return response()->json($payload);
+        return response()->json($this->adminJson($result->run));
+    }
+
+    /**
+     * POST /api/food/admin/schedule-photo/runs/{runId}/rematch.
+     *
+     * Тело пустое. Только владелец, только matched, только при сохранённых наблюдениях.
+     */
+    public function rematch(RematchSchedulePhotoRunRequest $request, string $runId): JsonResponse
+    {
+        $run = $this->rematcher->rematchOwned($runId, $this->actorMaxUserId($request));
+
+        return response()->json($this->adminJson($run));
     }
 
     /**

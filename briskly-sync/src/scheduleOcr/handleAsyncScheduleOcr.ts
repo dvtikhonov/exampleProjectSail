@@ -3,16 +3,8 @@
  */
 
 import { withTimeout } from '../orchestrator/withTimeout.js';
-import {
-  buildScheduleOcrPrompt,
-  buildWeekdayDates,
-  type ScheduleOcrCatalogDish,
-} from './buildScheduleOcrPrompt.js';
-import {
-  parseScheduleOcrJson,
-  type ScheduleOcrDiscarded,
-  type ScheduleOcrEntry,
-} from './parseScheduleOcrJson.js';
+import { buildScheduleOcrPrompt, buildWeekdayDates } from './buildScheduleOcrPrompt.js';
+import { parseScheduleOcrJson, type ScheduleOcrObservation } from './parseScheduleOcrJson.js';
 import {
   postScheduleOcrComplete,
   type PostScheduleOcrCompleteResult,
@@ -37,8 +29,6 @@ export interface AsyncScheduleOcrRequestBody {
   date_to?: unknown;
   restaurant_id?: unknown;
   category_ids?: unknown;
-  catalog_scope?: unknown;
-  aliases_markdown?: unknown;
   /** Offline fixture: готовый ответ LLM. */
   llm_response?: unknown;
 }
@@ -55,6 +45,10 @@ export interface AsyncScheduleOcrConfig {
   awaitCursorRun?: typeof awaitCursorRun;
   disposeCursorAgent?: typeof disposeCursorAgent;
   scheduleBackground?: (task: () => Promise<void>) => void;
+  /**
+   * Не читается: каталог и словарь применяет PHP при retrieval.
+   * Поле остаётся, чтобы сборка sidecar передавала читатель без смены файла сервера.
+   */
   readAliasesFile?: () => Promise<string>;
   log?: (message: string, meta?: Record<string, unknown>) => void;
 }
@@ -127,10 +121,6 @@ export async function handleAsyncScheduleOcr(
     const promptText = buildScheduleOcrPrompt({
       dateFrom: value.dateFrom,
       dateTo: value.dateTo,
-      restaurantId: value.restaurantId,
-      categoryIds: value.categoryIds,
-      catalogScope: value.catalogScope,
-      aliasesMarkdown: value.aliasesMarkdown,
       weekdayDates: value.weekdayDates,
     });
 
@@ -242,8 +232,7 @@ async function runFixtureBackground(args: {
     const parsed = parseScheduleOcrJson(llmResponse);
     await sendSuccess({
       runId,
-      entries: parsed.entries,
-      discarded: parsed.discarded,
+      observations: parsed.observations,
       config,
     });
   } catch (err) {
@@ -273,8 +262,7 @@ async function runCursorBackground(args: {
     const parsed = parseScheduleOcrJson(rawText);
     await sendSuccess({
       runId,
-      entries: parsed.entries,
-      discarded: parsed.discarded,
+      observations: parsed.observations,
       config,
     });
   } catch (err) {
@@ -291,14 +279,12 @@ async function runCursorBackground(args: {
 
 async function sendSuccess(args: {
   runId: string;
-  entries: ScheduleOcrEntry[];
-  discarded: ScheduleOcrDiscarded[];
+  observations: ScheduleOcrObservation[];
   config: AsyncScheduleOcrConfig;
 }): Promise<void> {
   const payload: ScheduleOcrCompletePayload = {
     run_id: args.runId,
-    entries: args.entries,
-    discarded: args.discarded,
+    observations: args.observations,
   };
   const result = await postCallback(args.config, payload);
   args.config.log?.('schedule_ocr_callback_sent', {
@@ -352,8 +338,6 @@ type ValidatedBody =
         dateTo: string;
         restaurantId: number;
         categoryIds: number[];
-        catalogScope: ScheduleOcrCatalogDish[];
-        aliasesMarkdown: string;
         weekdayDates: Array<{ weekdayRu: string; date: string }>;
         photoBase64: string;
         photoMimeType: string;
@@ -394,21 +378,6 @@ async function validateBody(
     return invalidBody('category_ids must be a non-empty array of ids');
   }
 
-  const catalogScope = asCatalogScope(body.catalog_scope);
-  if (catalogScope === undefined) {
-    return invalidBody('catalog_scope must be a non-empty array of {id,name}');
-  }
-
-  let aliasesMarkdown =
-    typeof body.aliases_markdown === 'string' ? body.aliases_markdown : '';
-  if (aliasesMarkdown.trim() === '' && config.readAliasesFile) {
-    try {
-      aliasesMarkdown = await config.readAliasesFile();
-    } catch {
-      aliasesMarkdown = '';
-    }
-  }
-
   if (typeof body.photo_key !== 'string' || body.photo_key.trim() === '') {
     return invalidBody('photo_key is required');
   }
@@ -439,8 +408,6 @@ async function validateBody(
       dateTo,
       restaurantId,
       categoryIds,
-      catalogScope,
-      aliasesMarkdown,
       weekdayDates,
       photoBase64: photo.bytes.toString('base64'),
       photoMimeType: photo.mimeType,
@@ -451,35 +418,6 @@ async function validateBody(
 
 function invalidBody(message: string): ValidatedBody {
   return { ok: false, status: 400, error: 'invalid_body', message };
-}
-
-function asCatalogScope(value: unknown): ScheduleOcrCatalogDish[] | undefined {
-  if (!Array.isArray(value) || value.length === 0) {
-    return undefined;
-  }
-  const out: ScheduleOcrCatalogDish[] = [];
-  for (const row of value) {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) {
-      continue;
-    }
-    const r = row as Record<string, unknown>;
-    const id = asPositiveInt(r.id);
-    const name = asNonEmptyString(r.name);
-    if (id === undefined || !name) {
-      continue;
-    }
-    const dish: ScheduleOcrCatalogDish = { id, name };
-    const categoryId = asPositiveInt(r.category_id);
-    if (categoryId !== undefined) {
-      dish.category_id = categoryId;
-    }
-    const categoryName = asNonEmptyString(r.category_name);
-    if (categoryName) {
-      dish.category_name = categoryName;
-    }
-    out.push(dish);
-  }
-  return out.length > 0 ? out : undefined;
 }
 
 function asPositiveInt(value: unknown): number | undefined {
