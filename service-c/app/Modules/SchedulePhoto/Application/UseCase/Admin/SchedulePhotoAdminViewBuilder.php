@@ -13,23 +13,33 @@ use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoDiscardedRowDto;
 use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoAliasDictionaryInterface;
 use App\Modules\SchedulePhoto\Domain\Exception\SchedulePhotoDomainException;
 use App\Modules\SchedulePhoto\Domain\Record\SchedulePhotoRunRecord;
+use App\Modules\SchedulePhoto\Domain\Service\SchedulePhotoCompoundLineSplitter;
 use App\Modules\SchedulePhoto\Domain\Service\SchedulePhotoScopeDishLookup;
+use App\Modules\SchedulePhoto\Domain\Service\SchedulePhotoSignificantTokens;
 use App\Modules\SchedulePhoto\Domain\Service\SchedulePhotoStoredMatchEntries;
 
 /**
  * Admin view прогона: enriched discarded + catalog_scope для UI.
  *
- * Сверка канона при resolve discarded остаётся в резолвере. Здесь только подсказка
- * suggested_canon / suggested_in_scope.
+ * Сверка канона при resolve discarded остаётся в резолвере. Здесь подсказка
+ * suggested_canon / suggested_in_scope и живой разрез составной строки по scope.
  */
 final class SchedulePhotoAdminViewBuilder implements SchedulePhotoAdminViewBuilderInterface
 {
+    private readonly SchedulePhotoCompoundLineSplitter $splitter;
+
     public function __construct(
         private readonly SchedulePhotoCatalogScopeBuilderInterface $catalogScope,
         private readonly SchedulePhotoAliasDictionaryInterface $aliasDictionary,
         private readonly SchedulePhotoScopeDishLookup $scopeDishLookup,
         private readonly SchedulePhotoStoredMatchEntries $storedMatchEntries,
-    ) {}
+    ) {
+        $this->splitter = new SchedulePhotoCompoundLineSplitter(
+            $aliasDictionary,
+            $scopeDishLookup,
+            new SchedulePhotoSignificantTokens($aliasDictionary),
+        );
+    }
 
     /**
      * {@inheritDoc}
@@ -79,6 +89,19 @@ final class SchedulePhotoAdminViewBuilder implements SchedulePhotoAdminViewBuild
                 }
             }
 
+            $splitNote = $row->note;
+            $aliasTitle = $row->aliasTitle;
+            if ($scope !== null && $rawTitle !== '') {
+                $split = $this->splitter->split($rawTitle, $scope);
+                if ($split->isComplete()) {
+                    $splitNote = 'Строка разбирается на блюда каталога. Сопоставьте снова: алиас на всю строку не записывается.';
+                    $aliasTitle = null;
+                } elseif ($split->note !== null) {
+                    $splitNote = $split->note;
+                    $aliasTitle = $split->aliasFragment;
+                }
+            }
+
             $enriched[] = new SchedulePhotoDiscardedHintDto(
                 rawTitle: $rawTitle,
                 reason: $reason,
@@ -86,6 +109,8 @@ final class SchedulePhotoAdminViewBuilder implements SchedulePhotoAdminViewBuild
                 suggestedCanon: $suggested,
                 suggestedInScope: $inScope,
                 aliasMissing: $suggested === null,
+                splitNote: $splitNote,
+                aliasTitle: $aliasTitle,
             );
         }
 

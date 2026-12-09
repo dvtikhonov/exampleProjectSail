@@ -7,6 +7,7 @@ namespace App\Modules\SchedulePhoto\Application\UseCase\Apply;
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoRunAccessInterface;
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoRunApplyInterface;
 use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoRunPatchDto;
+use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoScheduleResultDto;
 use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoPhotoTextClientInterface;
 use App\Modules\SchedulePhoto\Domain\Enum\SchedulePhotoRunStatus;
 use App\Modules\SchedulePhoto\Domain\Exception\SchedulePhotoDomainException;
@@ -54,7 +55,10 @@ final class SchedulePhotoRunApplier implements SchedulePhotoRunApplyInterface
             );
         }
 
-        $entries = $this->storedMatchEntries->fromMatchResult($matchResult);
+        $entries = $this->storedMatchEntries->fromMatchResult(
+            $matchResult,
+            includeIssues: $run->observations === null,
+        );
         if ($entries === []) {
             throw new SchedulePhotoDomainException(
                 'Нет matched позиций: запись графика остановлена (matched_count = 0).',
@@ -116,7 +120,7 @@ final class SchedulePhotoRunApplier implements SchedulePhotoRunApplyInterface
             $runId,
             SchedulePhotoRunPatchDto::change(
                 status: SchedulePhotoRunStatus::Applied,
-                matchResult: $applied,
+                matchResult: $this->reportAfterApply($run, $matchResult, $applied),
                 errorMessage: null,
             ),
             [SchedulePhotoRunStatus::Applying],
@@ -126,6 +130,29 @@ final class SchedulePhotoRunApplier implements SchedulePhotoRunApplyInterface
         }
 
         return $saved;
+    }
+
+    /**
+     * Новый снимок шлёт в PhotoText только каноны. Issues retrieval остаются в отчёте.
+     */
+    private function reportAfterApply(
+        SchedulePhotoRunRecord $run,
+        SchedulePhotoScheduleResultDto $before,
+        SchedulePhotoScheduleResultDto $applied,
+    ): SchedulePhotoScheduleResultDto {
+        if ($run->observations === null) {
+            return $applied;
+        }
+
+        return new SchedulePhotoScheduleResultDto(
+            matchedCount: $applied->matchedCount,
+            matched: $applied->matched,
+            issues: $before->issues,
+            dateFrom: $applied->dateFrom,
+            dateTo: $applied->dateTo,
+            applied: $applied->applied,
+            categoriesApplied: $applied->categoriesApplied,
+        );
     }
 
     /**

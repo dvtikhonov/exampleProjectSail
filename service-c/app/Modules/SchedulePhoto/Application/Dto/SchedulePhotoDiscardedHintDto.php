@@ -19,6 +19,8 @@ readonly class SchedulePhotoDiscardedHintDto
         public ?string $suggestedCanon,
         public bool $suggestedInScope,
         public bool $aliasMissing,
+        public ?string $splitNote = null,
+        public ?string $aliasTitle = null,
     ) {}
 
     /**
@@ -28,7 +30,9 @@ readonly class SchedulePhotoDiscardedHintDto
      *     dates: list<string>,
      *     suggested_canon: string|null,
      *     suggested_in_scope: bool,
-     *     alias_missing: bool
+     *     alias_missing: bool,
+     *     split_note: string|null,
+     *     alias_title: string|null
      * }
      */
     public function toArray(): array
@@ -40,6 +44,8 @@ readonly class SchedulePhotoDiscardedHintDto
             'suggested_canon' => $this->suggestedCanon,
             'suggested_in_scope' => $this->suggestedInScope,
             'alias_missing' => $this->aliasMissing,
+            'split_note' => $this->splitNote,
+            'alias_title' => $this->aliasTitle,
         ];
     }
 }

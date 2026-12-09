@@ -10,6 +10,7 @@ use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoScheduleMatchedDto;
 use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoScheduleResultDto;
 use App\Modules\SchedulePhoto\Domain\Enum\SchedulePhotoMatchIssueCode;
 use App\Modules\SchedulePhoto\Domain\Enum\SchedulePhotoRunStatus;
+use App\Modules\SchedulePhoto\Domain\Record\SchedulePhotoObservationRecord;
 use App\Modules\SchedulePhoto\Domain\Record\SchedulePhotoRunRecord;
 
 /**
@@ -45,6 +46,7 @@ final class SchedulePhotoRunMapper
             photoPath: $model->photo_path !== null ? (string) $model->photo_path : null,
             matchResult: $this->hydrateMatchResult($model->match_result),
             discarded: $this->hydrateDiscarded($model->discarded),
+            observations: $this->hydrateObservations($model->observations),
             errorMessage: $model->error_message !== null ? (string) $model->error_message : null,
         );
     }
@@ -139,14 +141,74 @@ final class SchedulePhotoRunMapper
                     }
                 }
             }
+            $note = $row['note'] ?? null;
+            $aliasTitle = $row['alias_title'] ?? null;
             $discarded[] = new SchedulePhotoDiscardedRowDto(
                 rawTitle: (string) ($row['raw_title'] ?? ''),
                 reason: (string) ($row['reason'] ?? ''),
                 dates: array_values(array_unique($dates)),
+                note: is_string($note) && trim($note) !== '' ? trim($note) : null,
+                aliasTitle: is_string($aliasTitle) && trim($aliasTitle) !== '' ? trim($aliasTitle) : null,
             );
         }
 
         return $discarded;
+    }
+
+    /**
+     * JSON колонки observations → list записей.
+     *
+     * null и не-массив остаются null: старый прогон не восстанавливается из match_result.
+     * Пустой массив — сохранённый пустой список, не «колонка не заполнялась».
+     *
+     * @return list<SchedulePhotoObservationRecord>|null
+     */
+    private function hydrateObservations(mixed $raw): ?array
+    {
+        if (! is_array($raw)) {
+            return null;
+        }
+
+        $observations = [];
+        foreach ($raw as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $reason = $row['reason'] ?? null;
+            $reasonText = is_string($reason) ? trim($reason) : '';
+            $observations[] = new SchedulePhotoObservationRecord(
+                rawTitle: (string) ($row['raw_title'] ?? ''),
+                dates: $this->dateList($row['dates'] ?? null),
+                reason: $reasonText !== '' ? $reasonText : null,
+            );
+        }
+
+        return $observations;
+    }
+
+    /**
+     * Даты наблюдения: только Y-m-d.
+     *
+     * @return list<string>
+     */
+    private function dateList(mixed $values): array
+    {
+        if (! is_array($values)) {
+            return [];
+        }
+
+        $dates = [];
+        foreach ($values as $date) {
+            if (! is_string($date)) {
+                continue;
+            }
+            $trimmed = trim($date);
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $trimmed) === 1) {
+                $dates[] = $trimmed;
+            }
+        }
+
+        return array_values(array_unique($dates));
     }
 
     /**

@@ -32,7 +32,11 @@ export default defineConfig({
             clientPort: 5174,
         },
         watch: {
-            ignored: ['**/storage/framework/views/**'],
+            ignored: [
+                '**/storage/framework/views/**',
+                // Запись словаря при «Выбрать и сохранить алиас» не должна делать full reload.
+                '**/phototext-dish-aliases.md',
+            ],
             usePolling: true,
         },
     },

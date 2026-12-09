@@ -6,13 +6,14 @@ namespace App\Modules\SchedulePhoto\Interface\Http\Requests;
 
 use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoDiscardedRowDto;
 use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoOcrCallbackDto;
+use App\Modules\SchedulePhoto\Domain\Record\SchedulePhotoObservationRecord;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 
 /**
  * Валидация POST /api/food/internal/schedule-photo/ocr-complete (колбэк sidecar).
  *
- * XOR: entries | error; опционально discarded[].
+ * Ровно одно из: observations | entries | error. discarded[] — только у старого тела.
  */
 class CompleteSchedulePhotoOcrRequest extends FormRequest
 {
@@ -36,6 +37,11 @@ class CompleteSchedulePhotoOcrRequest extends FormRequest
             'entries.*.dates' => ['required_with:entries', 'array', 'min:1', 'max:14'],
             'entries.*.dates.*' => ['required', 'date_format:Y-m-d'],
             'error' => ['sometimes', 'nullable', 'string', 'max:2000'],
+            'observations' => ['sometimes', 'nullable', 'array', 'max:200'],
+            'observations.*.raw_title' => ['required_with:observations', 'string', 'max:500'],
+            'observations.*.dates' => ['required_with:observations', 'array', 'min:1', 'max:14'],
+            'observations.*.dates.*' => ['required', 'date_format:Y-m-d'],
+            'observations.*.reason' => ['sometimes', 'nullable', 'string', 'max:500'],
             'discarded' => ['sometimes', 'array', 'max:200'],
             'discarded.*.raw_title' => ['required_with:discarded', 'string', 'max:500'],
             'discarded.*.reason' => ['required_with:discarded', 'string', 'max:500'],
@@ -45,19 +51,22 @@ class CompleteSchedulePhotoOcrRequest extends FormRequest
     }
 
     /**
-     * entries XOR error (пустой entries[] допустим — matched_count=0);
+     * Ровно одно из observations | entries | error.
+     * Пустой observations[] и пустой entries[] допустимы.
      * discarded.*.raw_title уникальны после trim (resolve ищет по заголовку).
      */
     public function withValidator(Validator $validator): void
     {
         $validator->after(function (Validator $validator): void {
-            $hasEntries = $this->exists('entries');
+            $hasEntries = $this->exists('entries') && is_array($this->input('entries'));
+            $hasObservations = $this->exists('observations') && is_array($this->input('observations'));
             $hasError = $this->filled('error');
+            $modes = (int) $hasEntries + (int) $hasObservations + (int) $hasError;
 
-            if ($hasEntries === $hasError) {
+            if ($modes !== 1) {
                 $validator->errors()->add(
-                    'entries',
-                    'Нужно передать либо entries, либо error (XOR).',
+                    'observations',
+                    'Нужно передать ровно одно из: observations, entries, error.',
                 );
             }
 
@@ -152,6 +161,38 @@ class CompleteSchedulePhotoOcrRequest extends FormRequest
             entries: $entries,
             error: isset($validated['error']) ? (string) $validated['error'] : null,
             discarded: $discarded,
+            observations: $this->observationsFromValidated($validated),
         );
+    }
+
+    /**
+     * @param  array<string, mixed>  $validated
+     * @return list<SchedulePhotoObservationRecord>|null
+     */
+    private function observationsFromValidated(array $validated): ?array
+    {
+        if (! isset($validated['observations']) || ! is_array($validated['observations'])) {
+            return null;
+        }
+
+        $observations = [];
+        foreach ($validated['observations'] as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            /** @var list<string> $dates */
+            $dates = array_values(array_unique(array_map(
+                static fn (mixed $date): string => (string) $date,
+                is_array($row['dates'] ?? null) ? $row['dates'] : [],
+            )));
+            $reason = trim((string) ($row['reason'] ?? ''));
+            $observations[] = new SchedulePhotoObservationRecord(
+                rawTitle: (string) ($row['raw_title'] ?? ''),
+                dates: $dates,
+                reason: $reason !== '' ? $reason : null,
+            );
+        }
+
+        return $observations;
     }
 }

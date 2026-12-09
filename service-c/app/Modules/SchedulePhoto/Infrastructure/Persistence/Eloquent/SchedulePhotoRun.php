@@ -10,7 +10,8 @@ use Illuminate\Database\Eloquent\Model;
 /**
  * Eloquent-модель прогона «фото графика» (таблица schedule_photo_runs).
  *
- * Миграция таблицы — отдельным шагом после согласия на migrate.
+ * observations — nullable JSON сырых строк OCR. null не восстанавливается из match_result.
+ * Миграция — отдельным шагом после согласия на migrate.
  */
 class SchedulePhotoRun extends Model
 {
@@ -35,6 +36,7 @@ class SchedulePhotoRun extends Model
         'photo_path',
         'match_result',
         'discarded',
+        'observations',
         'error_message',
     ];
 
@@ -52,6 +54,7 @@ class SchedulePhotoRun extends Model
             'category_ids' => 'array',
             'match_result' => 'array',
             'discarded' => 'array',
+            'observations' => 'array',
         ];
     }
 }

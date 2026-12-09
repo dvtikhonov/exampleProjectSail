@@ -22,7 +22,7 @@ use Tests\TestCase;
 
 /**
  * Чужой menu_manager не отличает чужой прогон от отсутствующего:
- * GET show, POST apply, POST resolve-discarded.
+ * GET show, POST apply, POST resolve-discarded, POST rematch.
  */
 class AdminSchedulePhotoOwnershipApiTest extends TestCase
 {
@@ -124,6 +124,40 @@ class AdminSchedulePhotoOwnershipApiTest extends TestCase
         ]);
     }
 
+    public function test_rematch_hides_foreign_run(): void
+    {
+        $ownerId = 71_046;
+        $stranger = $this->menuManagerAuth(71_047);
+        $runId = $this->createMatchedRun($ownerId, observations: [
+            ['raw_title' => 'пюрэшка', 'dates' => ['2026-08-13'], 'reason' => null],
+        ]);
+        $missingId = (string) Str::uuid();
+
+        $this->mock(SchedulePhotoAliasDictionaryInterface::class, function ($mock): void {
+            $mock->shouldReceive('normalizeKey')->zeroOrMoreTimes()->andReturnUsing(
+                static fn (string $value): string => mb_strtolower(trim($value), 'UTF-8'),
+            );
+            $mock->shouldReceive('resolveCanon')->zeroOrMoreTimes()->andReturn(null);
+        });
+
+        $this->mock(SchedulePhotoCatalogScopeBuilderInterface::class, function ($mock): void {
+            $mock->shouldReceive('build')->zeroOrMoreTimes()->andReturn([
+                new SchedulePhotoCatalogScopeDishDto(
+                    id: 10,
+                    name: 'Пюре',
+                    categoryId: 2,
+                    categoryName: 'Гарнир',
+                ),
+            ]);
+        });
+
+        $missing = $this->postJson($this->rematchEndpoint($missingId), [], $stranger['headers']);
+        $foreign = $this->postJson($this->rematchEndpoint($runId), [], $stranger['headers']);
+
+        $this->assertSameNotFoundMessage($missing, $foreign);
+        $this->assertRunUntouched($runId, $ownerId);
+    }
+
     private function assertSameNotFoundMessage(TestResponse $missing, TestResponse $foreign): void
     {
         $missing->assertNotFound()->assertJsonPath('message', self::NOT_FOUND_MESSAGE);
@@ -159,6 +193,11 @@ class AdminSchedulePhotoOwnershipApiTest extends TestCase
         return '/api/food/admin/schedule-photo/runs/'.$runId.'/resolve-discarded';
     }
 
+    private function rematchEndpoint(string $runId): string
+    {
+        return '/api/food/admin/schedule-photo/runs/'.$runId.'/rematch';
+    }
+
     /**
      * @return array{user: MaxUser, headers: array<string, string>}
      */
@@ -175,8 +214,9 @@ class AdminSchedulePhotoOwnershipApiTest extends TestCase
 
     /**
      * @param  list<array{raw_title: string, reason: string, dates?: list<string>}>  $discarded
+     * @param  list<array{raw_title: string, dates: list<string>, reason: string|null}>|null  $observations
      */
-    private function createMatchedRun(int $createdByMaxUserId, array $discarded = []): string
+    private function createMatchedRun(int $createdByMaxUserId, array $discarded = [], ?array $observations = null): string
     {
         $runId = (string) Str::uuid();
 
@@ -207,6 +247,7 @@ class AdminSchedulePhotoOwnershipApiTest extends TestCase
                 'categories_applied' => [],
             ],
             'discarded' => $discarded,
+            'observations' => $observations,
         ]);
 
         return $runId;

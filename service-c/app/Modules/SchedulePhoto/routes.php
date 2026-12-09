@@ -38,5 +38,8 @@ Route::middleware(['max.miniapp.auth', 'forbid.telegram.miniapp'])
             Route::post('/runs/{runId}/resolve-discarded', [AdminSchedulePhotoController::class, 'resolveDiscarded'])
                 ->middleware('throttle:30,1,schedule-photo-resolve')
                 ->whereUuid('runId');
+            Route::post('/runs/{runId}/rematch', [AdminSchedulePhotoController::class, 'rematch'])
+                ->middleware('throttle:30,1,schedule-photo-rematch')
+                ->whereUuid('runId');
         });
     });

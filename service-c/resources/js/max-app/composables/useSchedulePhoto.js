@@ -1,5 +1,6 @@
 /**
  * Фото графика: форма → readiness → OCR/match (poll до matched|failed|applied) → сводка/Issues → confirm apply.
+ * «Сопоставить снова» пересчитывает сохранённые наблюдения без нового OCR. Запись графика — отдельное подтверждение.
  * Клиентский дедлайн не обрывает прогон: «Остановить» сохраняет id, «Продолжить опрос» читает тот же run.
  */
 import { computed, onScopeDispose, ref, watch } from 'vue';
@@ -11,6 +12,7 @@ import {
     fetchSchedulePhotoConfig,
     fetchSchedulePhotoRestaurants,
     fetchSchedulePhotoRun,
+    rematchSchedulePhotoRun,
     resolveSchedulePhotoDiscarded,
     startSchedulePhotoRun,
 } from '../api/admin/schedulePhoto';
@@ -286,6 +288,8 @@ export function useSchedulePhoto() {
 
     const resolvingDiscarded = ref(false);
     const resolveDiscardedError = ref('');
+    const rematching = ref(false);
+    const rematchError = ref('');
     /** @type {import('vue').Ref<Record<string, string>>} */
     const discardedResolveDishName = ref({});
     /** Ручной выбор дня, если OCR не вернул dates. Ключ — raw_title. */
@@ -429,6 +433,8 @@ export function useSchedulePhoto() {
         && !pollPaused.value
         && !hasOpenOcrRun.value
         && !applying.value
+        && !resolvingDiscarded.value
+        && !rematching.value
         && !applied.value
         && baseUrl.value.trim() !== ''
         && dateFrom.value !== ''
@@ -445,14 +451,32 @@ export function useSchedulePhoto() {
         return `Готовность OK: AI, ${photoTextLabel} и sidecar доступны.`;
     });
 
+    /** null — старый прогон: повторное сопоставление сервер ответит 409. */
+    const hasSavedObservations = computed(() => Array.isArray(run.value?.observations));
+
     const canApply = computed(() => (
         hasMatchResult.value
         && !applied.value
         && !applying.value
         && !running.value
         && !resolvingDiscarded.value
+        && !rematching.value
         && matchedCount.value > 0
         && run.value?.status === 'matched'
+    ));
+
+    /**
+     * Повтор без OCR: только matched и только если строки фото сохранены.
+     * Запись графика этой кнопкой не запускается.
+     */
+    const canRematch = computed(() => (
+        run.value?.status === 'matched'
+        && hasSavedObservations.value
+        && !applied.value
+        && !applying.value
+        && !running.value
+        && !resolvingDiscarded.value
+        && !rematching.value
     ));
 
     const formLocked = computed(() => (
@@ -461,6 +485,7 @@ export function useSchedulePhoto() {
         || hasOpenOcrRun.value
         || applying.value
         || resolvingDiscarded.value
+        || rematching.value
         || applied.value
         || (run.value !== null && (
             run.value.status === 'matched'
@@ -1016,6 +1041,7 @@ export function useSchedulePhoto() {
             || running.value
             || applying.value
             || resolvingDiscarded.value
+            || rematching.value
             || isTerminalOcrStatus(current.status)
         ) {
             return;
@@ -1063,7 +1089,7 @@ export function useSchedulePhoto() {
     }
 
     function cancelMatch() {
-        if (scheduleApplying.value || running.value || resolvingDiscarded.value) {
+        if (scheduleApplying.value || running.value || resolvingDiscarded.value || rematching.value) {
             return;
         }
 
@@ -1075,8 +1101,64 @@ export function useSchedulePhoto() {
         applied.value = false;
         runProgress.value = '';
         resolveDiscardedError.value = '';
+        rematchError.value = '';
         discardedResolveDishName.value = {};
         discardedResolveDates.value = {};
+    }
+
+    /**
+     * Ответ resolve/rematch — прогон со снимком match.
+     * Чужой JSON (например страница меню) не подменяет экран.
+     *
+     * @param {unknown} value
+     * @returns {value is SchedulePhotoRun}
+     */
+    function isSchedulePhotoRunPayload(value) {
+        if (value === null || typeof value !== 'object') {
+            return false;
+        }
+
+        const runPayload = /** @type {SchedulePhotoRun} */ (value);
+
+        return typeof runPayload.id === 'string'
+            && runPayload.id !== ''
+            && typeof runPayload.status === 'string'
+            && runPayload.match_result !== null
+            && typeof runPayload.match_result === 'object';
+    }
+
+    /**
+     * Снимок прогона с сервера — источник discarded и matched.
+     * Черновики выбора блюда/дня остаются только у строк, которые всё ещё отброшены.
+     *
+     * @param {SchedulePhotoRun} next
+     */
+    function replaceRunFromServer(next) {
+        run.value = next;
+
+        const stillDiscarded = new Set(
+            (Array.isArray(next?.discarded) ? next.discarded : [])
+                .map((row) => row?.raw_title)
+                .filter((title) => typeof title === 'string' && title !== ''),
+        );
+
+        /** @type {Record<string, string>} */
+        const nextDishes = {};
+        for (const [title, dishName] of Object.entries(discardedResolveDishName.value)) {
+            if (stillDiscarded.has(title)) {
+                nextDishes[title] = dishName;
+            }
+        }
+        discardedResolveDishName.value = nextDishes;
+
+        /** @type {Record<string, string[]>} */
+        const nextDates = {};
+        for (const [title, dates] of Object.entries(discardedResolveDates.value)) {
+            if (stillDiscarded.has(title)) {
+                nextDates[title] = dates;
+            }
+        }
+        discardedResolveDates.value = nextDates;
     }
 
     /**
@@ -1095,6 +1177,10 @@ export function useSchedulePhoto() {
      * @returns {string}
      */
     function aliasHintLine(row) {
+        if (row.split_note) {
+            return row.split_note;
+        }
+
         if (runCatalogError.value !== '') {
             if (row.suggested_canon) {
                 return `В словаре: ${row.suggested_canon}`;
@@ -1122,8 +1208,9 @@ export function useSchedulePhoto() {
         const dish = discardedResolveDishName.value[row.raw_title]
             || row.suggested_canon
             || 'Канон из каталога';
+        const ocrTitle = row.alias_title || row.raw_title;
 
-        return `| ${row.raw_title} | ${dish} |`;
+        return `| ${ocrTitle} | ${dish} |`;
     }
 
     /**
@@ -1210,11 +1297,17 @@ export function useSchedulePhoto() {
      * @param {import('../api/admin/schedulePhoto.js').SchedulePhotoDiscarded} row
      */
     async function resolveDiscardedRow(row) {
-        if (!run.value || applied.value || applying.value || resolvingDiscarded.value) {
+        if (!run.value || applied.value || applying.value || resolvingDiscarded.value || rematching.value) {
             return;
         }
 
         if (run.value.status !== 'matched') {
+            return;
+        }
+
+        if (row.split_note && !row.alias_title) {
+            resolveDiscardedError.value = row.split_note;
+
             return;
         }
 
@@ -1251,18 +1344,18 @@ export function useSchedulePhoto() {
                 dates,
                 dishName: row.suggested_in_scope ? null : dishName,
             });
+
+            if (!isSchedulePhotoRunPayload(result)) {
+                resolveDiscardedError.value = 'Список алиасов не обновился. Результат сопоставления оставлен на экране.';
+
+                return;
+            }
+
             const aliasPersistError = typeof result.alias_persist_error === 'string'
                 ? result.alias_persist_error.trim()
                 : '';
-            run.value = result;
-
-            const nextDishes = { ...discardedResolveDishName.value };
-            delete nextDishes[row.raw_title];
-            discardedResolveDishName.value = nextDishes;
-
-            const nextDates = { ...discardedResolveDates.value };
-            delete nextDates[row.raw_title];
-            discardedResolveDates.value = nextDates;
+            replaceRunFromServer(result);
+            rematchError.value = '';
 
             // Soft-fail словаря: строка уже resolved, показываем warning без отката.
             if (aliasPersistError !== '') {
@@ -1275,8 +1368,41 @@ export function useSchedulePhoto() {
         }
     }
 
+    /**
+     * Повторное сопоставление сохранённых наблюдений. Sidecar и apply не вызываются.
+     */
+    async function rematchRun() {
+        if (!canRematch.value || !run.value) {
+            return;
+        }
+
+        rematching.value = true;
+        rematchError.value = '';
+        resolveDiscardedError.value = '';
+
+        try {
+            const result = await rematchSchedulePhotoRun(run.value.id);
+            replaceRunFromServer(result);
+            applied.value = false;
+        } catch (error) {
+            rematchError.value = extractErrorMessage(error);
+            if (run.value?.id) {
+                try {
+                    replaceRunFromServer(await fetchSchedulePhotoRun(run.value.id));
+                } catch {
+                    const refreshWarning = 'Не удалось обновить прогон.';
+                    rematchError.value = rematchError.value
+                        ? `${rematchError.value} ${refreshWarning}`
+                        : refreshWarning;
+                }
+            }
+        } finally {
+            rematching.value = false;
+        }
+    }
+
     function resetForNewRun() {
-        if (running.value || applying.value) {
+        if (running.value || applying.value || resolvingDiscarded.value || rematching.value) {
             return;
         }
 
@@ -1401,12 +1527,16 @@ export function useSchedulePhoto() {
         resolvingDiscarded,
         resolveDiscardedError,
         discardedResolveDishName,
+        rematching,
+        rematchError,
+        hasSavedObservations,
         hasUnresolvedRows,
         hasMatchResult,
         isZeroMatchStop,
         isPartialMatch,
         canStart,
         canApply,
+        canRematch,
         formLocked,
         loadCatalog,
         reloadCategories,
@@ -1421,6 +1551,7 @@ export function useSchedulePhoto() {
         stopOcrPoll,
         resumeOcrPoll,
         confirmApply,
+        rematchRun,
         cancelMatch,
         resetForNewRun,
         setDiscardedResolveDishName,

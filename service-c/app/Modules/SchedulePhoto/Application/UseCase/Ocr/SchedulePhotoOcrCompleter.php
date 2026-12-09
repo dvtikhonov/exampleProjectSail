@@ -5,19 +5,22 @@ declare(strict_types=1);
 namespace App\Modules\SchedulePhoto\Application\UseCase\Ocr;
 
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoOcrCallbackInterface;
+use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoRematchInterface;
 use App\Modules\SchedulePhoto\Application\Contract\SchedulePhotoRunAccessInterface;
+use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoDiscardedRowDto;
 use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoOcrCallbackDto;
 use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoRunPatchDto;
 use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoScheduleEntryDto;
 use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoPhotoTextClientInterface;
 use App\Modules\SchedulePhoto\Domain\Enum\SchedulePhotoRunStatus;
 use App\Modules\SchedulePhoto\Domain\Exception\SchedulePhotoDomainException;
+use App\Modules\SchedulePhoto\Domain\Record\SchedulePhotoObservationRecord;
 use App\Modules\SchedulePhoto\Domain\Record\SchedulePhotoRunRecord;
 use App\Modules\SchedulePhoto\Domain\Repository\SchedulePhotoRunRepositoryInterface;
 use Throwable;
 
 /**
- * Колбэк sidecar: entries → schedule/match на base_url прогона → matched/issues.
+ * Колбэк sidecar: observations → retrieval в PHP, либо старые entries → schedule/match.
  */
 final class SchedulePhotoOcrCompleter implements SchedulePhotoOcrCallbackInterface
 {
@@ -25,6 +28,7 @@ final class SchedulePhotoOcrCompleter implements SchedulePhotoOcrCallbackInterfa
         private readonly SchedulePhotoRunRepositoryInterface $runs,
         private readonly SchedulePhotoRunAccessInterface $access,
         private readonly SchedulePhotoPhotoTextClientInterface $photoText,
+        private readonly SchedulePhotoRematchInterface $rematcher,
     ) {}
 
     /**
@@ -44,24 +48,62 @@ final class SchedulePhotoOcrCompleter implements SchedulePhotoOcrCallbackInterfa
         $errorText = is_string($dto->error) ? trim($dto->error) : '';
         $hasError = $errorText !== '';
         $hasEntries = $dto->entries !== null;
-
-        if ($hasError === $hasEntries) {
-            throw new SchedulePhotoDomainException('Нужны либо entries, либо error.', 422);
-        }
-
-        if ($hasError) {
-            return $this->access->updateOrConflict(
-                $dto->runId,
-                SchedulePhotoRunPatchDto::change(
-                    status: SchedulePhotoRunStatus::Failed,
-                    discarded: $dto->discarded,
-                    errorMessage: mb_substr($errorText, 0, 2000),
-                ),
-                [SchedulePhotoRunStatus::OcrRunning],
-                'Устаревший callback OCR.',
+        $hasObservations = $dto->observations !== null;
+        if ((int) $hasError + (int) $hasEntries + (int) $hasObservations !== 1) {
+            throw new SchedulePhotoDomainException(
+                'Нужны observations, либо entries, либо error.',
+                422,
             );
         }
 
+        if ($hasError) {
+            return $this->fail($dto->runId, $errorText, $dto->discarded);
+        }
+
+        if ($hasObservations) {
+            return $this->completeFromObservations($dto);
+        }
+
+        return $this->completeFromEntries($dto, $run);
+    }
+
+    /**
+     * Новый контракт: сохранить сырые строки и сопоставить их в PHP.
+     *
+     * @throws SchedulePhotoDomainException
+     */
+    private function completeFromObservations(SchedulePhotoOcrCallbackDto $dto): SchedulePhotoRunRecord
+    {
+        /** @var list<SchedulePhotoObservationRecord> $observations */
+        $observations = $dto->observations ?? [];
+
+        $this->access->updateOrConflict(
+            $dto->runId,
+            SchedulePhotoRunPatchDto::change(observations: $observations),
+            [SchedulePhotoRunStatus::OcrRunning],
+            'Устаревший callback OCR.',
+        );
+
+        try {
+            return $this->rematcher->rematch($dto->runId);
+        } catch (SchedulePhotoDomainException $exception) {
+            if ($exception->statusCode() === 409 || $exception->statusCode() === 404) {
+                throw $exception;
+            }
+
+            return $this->fail($dto->runId, $exception->getMessage());
+        } catch (Throwable $exception) {
+            return $this->fail($dto->runId, $exception->getMessage());
+        }
+    }
+
+    /**
+     * Старый контракт: entries уходят в exact-match PhotoText.
+     */
+    private function completeFromEntries(
+        SchedulePhotoOcrCallbackDto $dto,
+        SchedulePhotoRunRecord $run,
+    ): SchedulePhotoRunRecord {
         /** @var list<array{raw_title: string, dates: list<string>}> $entries */
         $entries = $dto->entries ?? [];
 
@@ -87,16 +129,7 @@ final class SchedulePhotoOcrCompleter implements SchedulePhotoOcrCallbackInterfa
                 $matchEntries,
             );
         } catch (Throwable $exception) {
-            return $this->access->updateOrConflict(
-                $dto->runId,
-                SchedulePhotoRunPatchDto::change(
-                    status: SchedulePhotoRunStatus::Failed,
-                    discarded: $dto->discarded,
-                    errorMessage: mb_substr($exception->getMessage(), 0, 2000),
-                ),
-                [SchedulePhotoRunStatus::OcrRunning],
-                'Устаревший callback OCR.',
-            );
+            return $this->fail($dto->runId, $exception->getMessage(), $dto->discarded);
         }
 
         return $this->access->updateOrConflict(
@@ -106,6 +139,26 @@ final class SchedulePhotoOcrCompleter implements SchedulePhotoOcrCallbackInterfa
                 matchResult: $result,
                 discarded: $dto->discarded,
                 errorMessage: null,
+            ),
+            [SchedulePhotoRunStatus::OcrRunning],
+            'Устаревший callback OCR.',
+        );
+    }
+
+    /**
+     * @param  list<SchedulePhotoDiscardedRowDto>|false  $discarded  false — колонку не трогать
+     */
+    private function fail(
+        string $runId,
+        string $message,
+        array|false $discarded = false,
+    ): SchedulePhotoRunRecord {
+        return $this->access->updateOrConflict(
+            $runId,
+            SchedulePhotoRunPatchDto::change(
+                status: SchedulePhotoRunStatus::Failed,
+                discarded: $discarded,
+                errorMessage: mb_substr(trim($message), 0, 2000),
             ),
             [SchedulePhotoRunStatus::OcrRunning],
             'Устаревший callback OCR.',

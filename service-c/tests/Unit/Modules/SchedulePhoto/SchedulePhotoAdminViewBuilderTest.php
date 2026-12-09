@@ -114,7 +114,9 @@ final class SchedulePhotoAdminViewBuilderTest extends TestCase
 
         $aliases = $this->createMock(SchedulePhotoAliasDictionaryInterface::class);
         $aliases->method('resolveCanon')->willReturn(null);
-        $aliases->expects($this->never())->method('normalizeKey');
+        $aliases->method('normalizeKey')->willReturnCallback(
+            static fn (string $value): string => mb_strtolower(trim($value)),
+        );
 
         $builder = $this->makeBuilder($catalog, $aliases);
         $mapper = new SchedulePhotoRunAdminMapper;
@@ -132,6 +134,38 @@ final class SchedulePhotoAdminViewBuilderTest extends TestCase
         $this->assertFalse($payload['discarded'][0]['suggested_in_scope']);
         $this->assertTrue($payload['discarded'][0]['alias_missing']);
         $this->assertSame('неизвестно', $payload['discarded'][0]['raw_title']);
+        $this->assertNull($payload['discarded'][0]['split_note']);
+        $this->assertNull($payload['discarded'][0]['alias_title']);
+    }
+
+    #[Test]
+    public function build_exposes_live_split_of_a_compound_line(): void
+    {
+        $catalog = $this->createStub(SchedulePhotoCatalogScopeBuilderInterface::class);
+        $catalog->method('build')->willReturn([
+            new SchedulePhotoCatalogScopeDishDto(8, 'Макароны', 2, 'Гарнир'),
+        ]);
+
+        $aliases = $this->createStub(SchedulePhotoAliasDictionaryInterface::class);
+        $aliases->method('resolveCanon')->willReturn(null);
+        $aliases->method('normalizeKey')->willReturnCallback(
+            static fn (string $value): string => mb_strtolower(trim($value)),
+        );
+
+        $payload = (new SchedulePhotoRunAdminMapper)->toAdminArray(
+            $this->makeBuilder($catalog, $aliases)->build($this->record(
+                discarded: [
+                    new SchedulePhotoDiscardedRowDto(
+                        rawTitle: 'макароны, карт. с зеленью.',
+                        reason: 'dish_not_found',
+                    ),
+                ],
+            )),
+        );
+
+        $this->assertSame('карт. с зеленью', $payload['discarded'][0]['alias_title']);
+        $this->assertStringContainsString('«Макароны»', (string) $payload['discarded'][0]['split_note']);
+        $this->assertStringContainsString('не для всей строки', (string) $payload['discarded'][0]['split_note']);
     }
 
     private function makeBuilder(

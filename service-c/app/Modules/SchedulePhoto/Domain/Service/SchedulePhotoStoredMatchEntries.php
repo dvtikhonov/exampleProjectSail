@@ -10,18 +10,23 @@ use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoScheduleResultDto;
 /**
  * Разбор сохранённого match_result в entries для повторного match и apply.
  *
- * Чистая функция: matched + issues, без порта и без подмены.
+ * Старый снимок exact-match включает issues, чтобы PhotoText вернул их в отчёте.
+ * Новый снимок observations передаёт только каноны matched.
  */
 final class SchedulePhotoStoredMatchEntries
 {
     /**
-     * Восстанавливает entries для schedule/apply из сохранённого отчёта match
-     * (matched + issues), чтобы после apply в отчёте остались issues.
+     * Entries для schedule/apply.
+     *
+     * При $includeIssues = false в тело попадают только каноны matched.
+     * Неразрешённые строки нового снимка остаются в issues и discarded прогона.
      *
      * @return list<SchedulePhotoScheduleEntryDto>
      */
-    public function fromMatchResult(SchedulePhotoScheduleResultDto $matchResult): array
-    {
+    public function fromMatchResult(
+        SchedulePhotoScheduleResultDto $matchResult,
+        bool $includeIssues = true,
+    ): array {
         $entries = [];
 
         foreach ($matchResult->matched as $row) {
@@ -33,6 +38,10 @@ final class SchedulePhotoStoredMatchEntries
                 name: $name,
                 dates: $this->normalizeDates($row->dates),
             );
+        }
+
+        if (! $includeIssues) {
+            return $entries;
         }
 
         foreach ($matchResult->issues as $row) {

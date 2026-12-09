@@ -6,13 +6,13 @@ namespace App\Modules\SchedulePhoto\Application\Dto;
 
 /**
  * Handshake-запрос к sidecar OCR (POST /schedule-ocr).
+ *
+ * Каталог и словарь алиасов sidecar не получает: их применяет PHP при retrieval.
  */
 readonly class SchedulePhotoOcrStartDto
 {
     /**
      * @param  list<int>  $categoryIds
-     * @param  list<SchedulePhotoCatalogScopeDishDto>  $catalogScope
-     * @param  string  $aliasesMarkdown  таблица сокращений из phototext-dish-aliases.md
      * @param  string  $photoKey  относительный ключ от корня диска local
      * @param  string  $photoMimeType  image/jpeg|png|gif|webp
      */
@@ -23,8 +23,6 @@ readonly class SchedulePhotoOcrStartDto
         public string $dateTo,
         public int $restaurantId,
         public array $categoryIds,
-        public array $catalogScope,
-        public string $aliasesMarkdown,
         public string $photoMimeType = 'image/jpeg',
     ) {}
 
@@ -43,11 +41,6 @@ readonly class SchedulePhotoOcrStartDto
             'date_to' => $this->dateTo,
             'restaurant_id' => $this->restaurantId,
             'category_ids' => $this->categoryIds,
-            'catalog_scope' => array_map(
-                static fn (SchedulePhotoCatalogScopeDishDto $dish): array => $dish->toArray(),
-                $this->catalogScope,
-            ),
-            'aliases_markdown' => $this->aliasesMarkdown,
         ];
     }
 }

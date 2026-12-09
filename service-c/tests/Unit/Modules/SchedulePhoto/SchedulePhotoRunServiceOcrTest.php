@@ -26,14 +26,20 @@ use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoPhotoTextClientInter
 use App\Modules\SchedulePhoto\Application\UseCase\Apply\SchedulePhotoRunApplier;
 use App\Modules\SchedulePhoto\Application\UseCase\Ocr\SchedulePhotoOcrCompleter;
 use App\Modules\SchedulePhoto\Application\UseCase\Ocr\SchedulePhotoOcrJobHandler;
+use App\Modules\SchedulePhoto\Application\UseCase\Rematch\SchedulePhotoRematcher;
 use App\Modules\SchedulePhoto\Application\UseCase\Start\SchedulePhotoRunAccess;
 use App\Modules\SchedulePhoto\Application\UseCase\Start\SchedulePhotoRunStarter;
 use App\Modules\SchedulePhoto\Domain\Enum\SchedulePhotoMatchIssueCode;
 use App\Modules\SchedulePhoto\Domain\Enum\SchedulePhotoRunStatus;
 use App\Modules\SchedulePhoto\Domain\Exception\SchedulePhotoDomainException;
+use App\Modules\SchedulePhoto\Domain\Record\SchedulePhotoObservationRecord;
 use App\Modules\SchedulePhoto\Domain\Record\SchedulePhotoRunRecord;
 use App\Modules\SchedulePhoto\Domain\Repository\SchedulePhotoRunRepositoryInterface;
+use App\Modules\SchedulePhoto\Domain\Service\SchedulePhotoLineRetriever;
+use App\Modules\SchedulePhoto\Domain\Service\SchedulePhotoObservationAggregator;
+use App\Modules\SchedulePhoto\Domain\Service\SchedulePhotoScopeDishLookup;
 use App\Modules\SchedulePhoto\Domain\Service\SchedulePhotoStoredMatchEntries;
+use App\Modules\SchedulePhoto\Infrastructure\Dictionary\MarkdownSchedulePhotoAliasDictionary;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -393,9 +399,10 @@ final class SchedulePhotoRunServiceOcrTest extends TestCase
                 return $dto->runId === $runId
                     && $dto->photoKey === 'schedule-photo/photo.jpg'
                     && $dto->photoMimeType === 'image/jpeg'
-                    && $dto->aliasesMarkdown !== ''
                     && ($payload['photo_key'] ?? null) === 'schedule-photo/photo.jpg'
                     && ($payload['photo_mime_type'] ?? null) === 'image/jpeg'
+                    && ! array_key_exists('catalog_scope', $payload)
+                    && ! array_key_exists('aliases_markdown', $payload)
                     && ! array_key_exists('photo_base64', $payload)
                     && ! array_key_exists('photo_path', $payload)
                     && ! array_key_exists('capture_secret', $payload);
@@ -412,28 +419,13 @@ final class SchedulePhotoRunServiceOcrTest extends TestCase
             ->with('/tmp/photo.jpg')
             ->willReturn('image/jpeg');
 
-        $aliases = $this->createMock(SchedulePhotoAliasesReaderInterface::class);
-        $aliases->method('readMarkdown')->willReturn('| пюре | Картофельное пюре |');
-
         $catalog = $this->createMock(SchedulePhotoCatalogScopeBuilderInterface::class);
-        $catalog->expects($this->once())->method('build')->with(
-            'http://localhost:8083',
-            1,
-            [2],
-        )->willReturn([
-            new SchedulePhotoCatalogScopeDishDto(
-                id: 1,
-                name: 'Пюре',
-                categoryId: 2,
-                categoryName: 'Гарнир',
-            ),
-        ]);
+        $catalog->expects($this->never())->method('build');
 
         $service = $this->service(
             runs: $runs,
             ocrOrchestrator: $orchestrator,
             photoStore: $photoStore,
-            aliasesReader: $aliases,
             catalogScope: $catalog,
         );
 
@@ -677,6 +669,103 @@ final class SchedulePhotoRunServiceOcrTest extends TestCase
         $result = $service->apply($runId, 42);
 
         $this->assertSame(SchedulePhotoRunStatus::Applied, $result->status);
+    }
+
+    #[Test]
+    public function apply_sends_only_canonical_names_when_observations_exist(): void
+    {
+        $runId = '44444444-4444-4444-8444-444444444445';
+        $stored = $this->sampleMatchResult(
+            matchedCount: 1,
+            matched: [
+                new SchedulePhotoScheduleMatchedDto(
+                    rawTitle: 'пюре',
+                    dishId: 10,
+                    dishName: 'Картофельное пюре',
+                    categoryId: 2,
+                    categoryName: 'Гарнир',
+                    dates: ['2026-08-13'],
+                ),
+            ],
+            issues: [
+                new SchedulePhotoScheduleIssueDto(
+                    code: SchedulePhotoMatchIssueCode::DishNotFound,
+                    message: 'не найдено',
+                    rawTitle: 'хз',
+                    dates: ['2026-08-14'],
+                ),
+            ],
+        );
+        $observations = [
+            new SchedulePhotoObservationRecord('пюре', ['2026-08-13']),
+            new SchedulePhotoObservationRecord('хз', ['2026-08-14']),
+        ];
+
+        $runs = $this->createMock(SchedulePhotoRunRepositoryInterface::class);
+        $runs->method('findById')->willReturn(
+            $this->record(
+                $runId,
+                SchedulePhotoRunStatus::Matched,
+                '/tmp/photo.jpg',
+                $stored,
+                null,
+                [],
+                $observations,
+            ),
+        );
+        $runs->expects($this->exactly(2))->method('update')->willReturnCallback(
+            function (string $id, SchedulePhotoRunPatchDto $dto) use ($stored, $observations): SchedulePhotoRunRecord {
+                if ($dto->status === SchedulePhotoRunStatus::Applied) {
+                    $this->assertInstanceOf(SchedulePhotoScheduleResultDto::class, $dto->matchResult);
+                    $this->assertSame('хз', $dto->matchResult->issues[0]->rawTitle);
+                }
+
+                return $this->record(
+                    $id,
+                    $dto->status ?? SchedulePhotoRunStatus::Applied,
+                    '/tmp/photo.jpg',
+                    $dto->matchResult ?? $stored,
+                    null,
+                    [],
+                    $observations,
+                );
+            },
+        );
+
+        $photoText = $this->createMock(SchedulePhotoPhotoTextClientInterface::class);
+        $photoText->expects($this->once())->method('apply')->with(
+            'http://localhost:8083',
+            1,
+            [2],
+            '2026-08-13',
+            '2026-08-19',
+            $this->callback(function (array $entries): bool {
+                $this->assertCount(1, $entries);
+                $this->assertSame('Картофельное пюре', $entries[0]->name);
+                $this->assertSame(['2026-08-13'], $entries[0]->dates);
+
+                return true;
+            }),
+        )->willReturn(new SchedulePhotoScheduleResultDto(
+            matchedCount: 1,
+            matched: [],
+            issues: [],
+            dateFrom: '2026-08-13',
+            dateTo: '2026-08-19',
+            applied: true,
+            categoriesApplied: [2],
+        ));
+
+        $applier = new SchedulePhotoRunApplier(
+            runs: $runs,
+            access: new SchedulePhotoRunAccess($runs),
+            photoText: $photoText,
+            storedMatchEntries: new SchedulePhotoStoredMatchEntries,
+        );
+        $result = $applier->apply($runId, 42);
+
+        $this->assertSame(SchedulePhotoRunStatus::Applied, $result->status);
+        $this->assertSame('хз', $result->matchResult?->issues[0]->rawTitle ?? null);
     }
 
     #[Test]
@@ -974,7 +1063,6 @@ final class SchedulePhotoRunServiceOcrTest extends TestCase
         ?SchedulePhotoOcrOrchestratorInterface $ocrOrchestrator = null,
         ?SchedulePhotoPhotoStoreInterface $photoStore = null,
         ?SchedulePhotoIdGeneratorInterface $idGenerator = null,
-        ?SchedulePhotoAliasesReaderInterface $aliasesReader = null,
         ?SchedulePhotoCatalogScopeBuilderInterface $catalogScope = null,
         ?SchedulePhotoPhotoTextClientInterface $photoText = null,
     ): object {
@@ -1003,13 +1091,17 @@ final class SchedulePhotoRunServiceOcrTest extends TestCase
             runs: $runs,
             access: $access,
             photoText: $photoText,
+            rematcher: new SchedulePhotoRematcher(
+                runs: $runs,
+                access: $access,
+                catalogScope: $catalogScope,
+                retriever: $this->retriever(),
+            ),
         );
         $jobs = new SchedulePhotoOcrJobHandler(
             runs: $runs,
             ocrOrchestrator: $ocrOrchestrator ?? $this->createMock(SchedulePhotoOcrOrchestratorInterface::class),
             photoStore: $photoStore,
-            aliasesReader: $aliasesReader ?? $this->createMock(SchedulePhotoAliasesReaderInterface::class),
-            catalogScope: $catalogScope,
         );
 
         return new class($starter, $applier, $completer, $jobs)
@@ -1112,6 +1204,7 @@ final class SchedulePhotoRunServiceOcrTest extends TestCase
 
     /**
      * @param  list<SchedulePhotoDiscardedRowDto>  $discarded
+     * @param  list<SchedulePhotoObservationRecord>|null  $observations
      */
     private function record(
         string $id,
@@ -1120,6 +1213,7 @@ final class SchedulePhotoRunServiceOcrTest extends TestCase
         ?SchedulePhotoScheduleResultDto $matchResult = null,
         ?string $errorMessage = null,
         array $discarded = [],
+        ?array $observations = null,
     ): SchedulePhotoRunRecord {
         return new SchedulePhotoRunRecord(
             id: $id,
@@ -1133,7 +1227,21 @@ final class SchedulePhotoRunServiceOcrTest extends TestCase
             photoPath: $photoPath,
             matchResult: $matchResult,
             discarded: $discarded,
+            observations: $observations,
             errorMessage: $errorMessage,
+        );
+    }
+
+    private function retriever(): SchedulePhotoLineRetriever
+    {
+        $reader = $this->createStub(SchedulePhotoAliasesReaderInterface::class);
+        $reader->method('readMarkdown')->willReturn('');
+        $dictionary = new MarkdownSchedulePhotoAliasDictionary($reader);
+
+        return new SchedulePhotoLineRetriever(
+            $dictionary,
+            new SchedulePhotoScopeDishLookup($dictionary),
+            new SchedulePhotoObservationAggregator($dictionary),
         );
     }
 

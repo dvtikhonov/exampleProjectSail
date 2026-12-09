@@ -1,29 +1,23 @@
 /**
  * Парсинг JSON-ответа vision OCR графика.
- * Дата живёт на группе дня и копируется на каждое блюдо группы.
+ * Из групп дня собираются сырые наблюдения, не канонические entries.
  */
 
-export interface ScheduleOcrEntry {
+export interface ScheduleOcrObservation {
   raw_title: string;
   dates: string[];
-}
-
-export interface ScheduleOcrDiscarded {
-  raw_title: string;
-  reason: string;
-  /** Дни с фото (Y-m-d). Пусто, если модель их не вернула. */
-  dates: string[];
+  /** Строка вне сопоставления (день вне окна). Нет поля — строка внутри окна. */
+  reason?: string;
 }
 
 export interface ScheduleOcrParsed {
-  entries: ScheduleOcrEntry[];
-  discarded: ScheduleOcrDiscarded[];
+  observations: ScheduleOcrObservation[];
 }
 
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
- * Извлекает entries/discarded из текста ассистента (допускает ```json fences).
+ * Извлекает observations из текста ассистента (допускает ```json fences).
  */
 export function parseScheduleOcrJson(rawText: string): ScheduleOcrParsed {
   const jsonText = extractJsonObject(rawText);
@@ -38,64 +32,20 @@ export function parseScheduleOcrJson(rawText: string): ScheduleOcrParsed {
     throw new Error('Schedule OCR JSON must be an object');
   }
 
-  const obj = decoded as Record<string, unknown>;
-  const grouped = parseDayGroups(obj);
-  if (grouped !== null) {
-    return grouped;
-  }
-
-  const entriesRaw = Array.isArray(obj.entries) ? obj.entries : [];
-  const discardedRaw = Array.isArray(obj.discarded) ? obj.discarded : [];
-
-  const entries: ScheduleOcrEntry[] = [];
-  for (const row of entriesRaw) {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) {
-      continue;
-    }
-    const r = row as Record<string, unknown>;
-    const rawTitle = asNonEmptyString(r.raw_title ?? r.name);
-    if (!rawTitle) {
-      continue;
-    }
-    const dates = normalizeDates(r.dates);
-    if (dates.length === 0) {
-      continue;
-    }
-    entries.push({ raw_title: rawTitle, dates });
-  }
-
-  const discarded: ScheduleOcrDiscarded[] = [];
-  for (const row of discardedRaw) {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) {
-      continue;
-    }
-    const r = row as Record<string, unknown>;
-    const rawTitle = asNonEmptyString(r.raw_title) ?? '';
-    const reason = asNonEmptyString(r.reason) ?? 'unspecified';
-    if (rawTitle === '') {
-      continue;
-    }
-    discarded.push({
-      raw_title: rawTitle,
-      reason,
-      dates: normalizeDates(r.dates),
-    });
-  }
-
-  return { entries, discarded };
+  return { observations: parseDayGroups(decoded as Record<string, unknown>) };
 }
 
 /**
- * Группа дня: одна date заголовка на все entries и discarded этой группы.
- * null — в ответе нет groups, разбирать плоский формат.
+ * Группа дня: одна date заголовка копируется на каждую строку lines.
+ * Одинаковый raw_title и reason с разных дней склеиваются.
  */
-function parseDayGroups(obj: Record<string, unknown>): ScheduleOcrParsed | null {
-  if (!Array.isArray(obj.groups) || obj.groups.length === 0) {
-    return null;
+function parseDayGroups(obj: Record<string, unknown>): ScheduleOcrObservation[] {
+  if (!Array.isArray(obj.groups)) {
+    throw new Error('Schedule OCR JSON must contain groups');
   }
 
-  const entries: ScheduleOcrEntry[] = [];
-  const discarded: ScheduleOcrDiscarded[] = [];
+  const grouped = new Map<string, ScheduleOcrObservation>();
+  const order: string[] = [];
 
   for (const group of obj.groups) {
     if (!group || typeof group !== 'object' || Array.isArray(group)) {
@@ -104,49 +54,76 @@ function parseDayGroups(obj: Record<string, unknown>): ScheduleOcrParsed | null 
     const g = group as Record<string, unknown>;
     const headerDates = groupHeaderDates(g);
     const headerDate = headerDates.length === 1 ? headerDates[0] : null;
-    const entriesRaw = Array.isArray(g.entries) ? g.entries : [];
-    const discardedRaw = Array.isArray(g.discarded) ? g.discarded : [];
-
-    for (const row of entriesRaw) {
-      if (!row || typeof row !== 'object' || Array.isArray(row)) {
-        continue;
-      }
-      const r = row as Record<string, unknown>;
-      const rawTitle = asNonEmptyString(r.raw_title ?? r.name);
-      if (!rawTitle) {
-        continue;
-      }
-      const dates = headerDate !== null ? [headerDate] : normalizeDates(r.dates);
-      if (dates.length === 0) {
-        continue;
-      }
-      entries.push({ raw_title: rawTitle, dates });
+    if (headerDate === undefined || headerDate === null) {
+      continue;
     }
 
-    for (const row of discardedRaw) {
-      if (!row || typeof row !== 'object' || Array.isArray(row)) {
+    const groupReason = asNonEmptyString(g.reason);
+    const linesRaw = Array.isArray(g.lines) ? g.lines : [];
+    for (const line of linesRaw) {
+      const parsed = parseLine(line, groupReason);
+      if (parsed === null) {
         continue;
       }
-      const r = row as Record<string, unknown>;
-      const rawTitle = asNonEmptyString(r.raw_title) ?? '';
-      const reason = asNonEmptyString(r.reason) ?? 'unspecified';
-      if (rawTitle === '') {
+      const key = `${parsed.rawTitle}\0${parsed.reason ?? ''}`;
+      const existing = grouped.get(key);
+      if (existing === undefined) {
+        grouped.set(key, {
+          raw_title: parsed.rawTitle,
+          dates: [headerDate],
+          ...(parsed.reason !== undefined ? { reason: parsed.reason } : {}),
+        });
+        order.push(key);
         continue;
       }
-      const dates = headerDate !== null ? [headerDate] : normalizeDates(r.dates);
-      discarded.push({ raw_title: rawTitle, reason, dates });
+      if (!existing.dates.includes(headerDate)) {
+        existing.dates.push(headerDate);
+      }
     }
   }
 
-  return { entries, discarded };
+  return order.map((key) => {
+    const row = grouped.get(key);
+    if (row === undefined) {
+      throw new Error('Schedule OCR observation key missing');
+    }
+    row.dates.sort();
+    return row;
+  });
 }
 
-/** Одна дата заголовка группы. Несколько дат на группе не размазываются на блюда. */
+/** Одна дата заголовка группы. Несколько дат на группе не размазываются на строки. */
 function groupHeaderDates(group: Record<string, unknown>): string[] {
   if (typeof group.date === 'string') {
     return normalizeDates([group.date]);
   }
   return normalizeDates(group.dates);
+}
+
+function parseLine(
+  line: unknown,
+  groupReason: string | undefined,
+): { rawTitle: string; reason?: string } | null {
+  if (typeof line === 'string') {
+    const rawTitle = line.trim();
+    if (rawTitle === '') {
+      return null;
+    }
+    return groupReason !== undefined
+      ? { rawTitle, reason: groupReason }
+      : { rawTitle };
+  }
+
+  if (!line || typeof line !== 'object' || Array.isArray(line)) {
+    return null;
+  }
+  const row = line as Record<string, unknown>;
+  const rawTitle = asNonEmptyString(row.raw_title ?? row.name);
+  if (rawTitle === undefined) {
+    return null;
+  }
+  const reason = asNonEmptyString(row.reason) ?? groupReason;
+  return reason !== undefined ? { rawTitle, reason } : { rawTitle };
 }
 
 function normalizeDates(value: unknown): string[] {
@@ -159,11 +136,11 @@ function normalizeDates(value: unknown): string[] {
       continue;
     }
     const trimmed = item.trim();
-    if (YMD_RE.test(trimmed)) {
+    if (YMD_RE.test(trimmed) && !out.includes(trimmed)) {
       out.push(trimmed);
     }
   }
-  return [...new Set(out)];
+  return out;
 }
 
 function extractJsonObject(rawText: string): string {

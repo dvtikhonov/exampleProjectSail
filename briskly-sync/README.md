@@ -1,12 +1,12 @@
 # briskly-sync
 
-Node/TS пакет (Node ≥ 22.13): HTTP-клиент Briskly Business + MCP `food-source` / `briskly-target` + HTTP sidecar для PHP (`service-c`) с Cursor SDK match orchestrator.
+Node/TS пакет (Node ≥ 22.13): HTTP-клиент Briskly Business + MCP `food-source` / `briskly-target` + HTTP sidecar для PHP (`service-c`). Sidecar ведёт два сценария Cursor SDK: match цен Briskly и vision OCR графика (RAG, канон выбирает PHP).
 
-См. также домен и UI: [service-c README → Синхронизация Briskly](../service-c/README.md#синхронизация-briskly).
+См. также: [service-c README → Синхронизация Briskly](../service-c/README.md#синхронизация-briskly), [RAG фото графика](../service-c/docs/SCHEDULE_PHOTO_RAG.md).
 
 ## Возможности
 
-- **HTTP sidecar** (`npm run sidecar`, порт `8791`): `POST /match`, `POST /match/abort`, `POST /capture-token`, `GET /health`
+- **HTTP sidecar** (`npm run sidecar`, порт `8791`): `POST /match`, `POST /match/abort`, `POST /schedule-ocr`, `POST /capture-token`, `GET /health`
 - **MCP `food-source`**: `list_source_lines` → HTTP к service-c admin source-lines
 - **MCP `briskly-target`**: `list_items` / `get_item` / `update_item_price` / `list_categories` / `create_item`
 - **Match**: `Agent.create` + `send` с промптом **только** из PHP `ComboCatalogPromptDto` (ENUM + PromptBuilder); Node не дублирует system-текст
@@ -100,12 +100,50 @@ flowchart TB
 ```
 
 > Admin apply — только PHP gateway. `BrisklyHttpClient` в Node — CLI / MCP / `applyCli`.
+
+## SchedulePhoto OCR (RAG)
+
+Тот же sidecar, другой контракт. Модель видит фото и окно из 7 дней и возвращает сырые надписи. Каталог, словарь алиасов и выбор канона — в PHP (`SchedulePhotoLineRetriever`). Подробности retrieval, составных строк и apply — [service-c/docs/SCHEDULE_PHOTO_RAG.md](../service-c/docs/SCHEDULE_PHOTO_RAG.md).
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant PHP as service-c
+  participant SC as sidecar :8791
+  participant Disk as SCHEDULE_PHOTO_PHOTO_ROOT
+  participant Cursor as Cursor vision
+
+  PHP->>SC: POST /schedule-ocr<br/>X-Schedule-Photo-Capture-Secret<br/>run_id, photo_key, date_from, date_to
+  SC->>Disk: readSchedulePhotoByKey
+  SC->>Cursor: create + send (промпт без каталога)
+  alt handshake OK
+    SC-->>PHP: 202 { accepted, phase: running }
+  else нет ключа / корня фото / secret / callback
+    SC-->>PHP: 401 или 503
+  end
+  SC->>Cursor: stream + wait
+  SC->>SC: groups → observations
+  SC->>PHP: POST .../schedule-photo/ocr-complete<br/>observations или error
+  Note over PHP: retrieval и apply — только PHP
+```
+
+`restaurant_id` и `category_ids` в теле обязательны и проверяются, в промпт не попадают. `SCHEDULE_PHOTO_ALIASES_PATH` sidecar не читает.
+
+| Метод | Путь | Поведение |
+|---|---|---|
+| `POST` | `/schedule-ocr` | Секрет до чтения тела: `X-Schedule-Photo-Capture-Secret`, иначе `X-Briskly-Capture-Secret`. Секрет env: `SCHEDULE_PHOTO_CAPTURE_SECRET`, иначе `BRISKLY_SYNC_CAPTURE_SECRET`. Пустой или неверный → **401**. После `create`+`send` (или сразу для `llm_response`) → **202**. Нет callback URL, секрета, ключа, корня фото, handshake → **503**. Невалидное тело, окно не 7 дней, `photo_key` вне корня → **400**. Фон: parse JSON → колбэк `observations` или `error`. |
+
+`photo_key` — относительный путь внутри `SCHEDULE_PHOTO_PHOTO_ROOT` (корень диска `service-c/storage/app/private`). Выход из каталога файл не отдаёт.
+
+Колбэк: `SCHEDULE_PHOTO_CALLBACK_URL`. Если пусто, путь берётся из `BRISKLY_SYNC_CALLBACK_URL` заменой `.../briskly-sync/match-complete` на `.../schedule-photo/ocr-complete`. С хоста sidecar это обычно `http://127.0.0.1:8083/...`.
+
 ## Структура пакета
 
 ```
 briskly-sync/
 ├── src/
-│   ├── http/                 # sidecar, handleAsyncMatch, postMatchComplete, abort registry
+│   ├── http/                 # sidecar, handleAsyncMatch, postMatchComplete, abort, schedule-ocr auth
+│   ├── scheduleOcr/          # POST /schedule-ocr: промпт, разбор groups, чтение фото, колбэк
 │   ├── orchestrator/         # runMatch, classify, prompt assert, parseMatchJson, MCP config
 │   ├── tokenCapture/         # CDP capture + normalize/validate JWT
 │   ├── client/               # BrisklyHttpClient, buildUpdate/CreatePayload, query
@@ -116,7 +154,7 @@ briskly-sync/
 │   ├── start-chrome-cdp.ps1  # Windows: Chrome с --remote-debugging-port=9222
 │   └── start-cdp-proxy.ps1   # Windows→WSL прокси CDP (порт 9223)
 ├── fixtures/                 # match-run.json, prompt-from-php.json
-└── tests/                    # vitest (handshake, classify, client, MCP, token)
+└── tests/                    # vitest (match, schedule OCR, classify, client, MCP, token)
 ```
 
 ## Команды
@@ -150,7 +188,12 @@ npm run cli                 # BrisklyHttpClient CLI
 | `BRISKLY_SYNC_CALLBACK_URL` | URL PHP `.../api/food/internal/briskly-sync/match-complete` **с хоста sidecar** (часто `http://127.0.0.1:8083/...`; не `host.docker.internal`) |
 | `BRISKLY_CDP_URL` | CDP endpoint (default `http://127.0.0.1:9222`) |
 | `BRISKLY_CDP_CAPTURE_TIMEOUT_MS` | Timeout наблюдения JWT (default `20000`) |
-| `BRISKLY_SYNC_CAPTURE_SECRET` | Обязателен для `POST /capture-token` и колбэка match-complete |
+| `BRISKLY_SYNC_CAPTURE_SECRET` | Обязателен для `POST /capture-token` и колбэка match-complete. Для `/schedule-ocr` — запасной секрет, если `SCHEDULE_PHOTO_CAPTURE_SECRET` пуст |
+| `SCHEDULE_PHOTO_CALLBACK_URL` | Колбэк `.../api/food/internal/schedule-photo/ocr-complete` с хоста sidecar. Пусто — выводится из `BRISKLY_SYNC_CALLBACK_URL` |
+| `SCHEDULE_PHOTO_CAPTURE_SECRET` | Секрет `POST /schedule-ocr` и колбэка OCR. Пусто — `BRISKLY_SYNC_CAPTURE_SECRET` |
+| `SCHEDULE_PHOTO_LLM_TIMEOUT` | Wait vision OCR, сек (default `900`) |
+| `SCHEDULE_PHOTO_PHOTO_ROOT` | Корень фото на хосте sidecar (`service-c/storage/app/private`). Пусто — `POST /schedule-ocr` отвечает 503 |
+| `SCHEDULE_PHOTO_ALIASES_PATH` | В retrieval не используется: словарь применяет PHP |
 
 PHP смотрит на sidecar через `BRISKLY_SYNC_ORCHESTRATOR_URL` (в Docker: `http://host.docker.internal:8791`). Feature-тесты PHP — БД `sail_db_testing`.
 
@@ -159,6 +202,7 @@ PHP смотрит на sidecar через `BRISKLY_SYNC_ORCHESTRATOR_URL` (в D
 | Метод | Путь | Поведение |
 |---|---|---|
 | `POST` | `/match` | Тело: `session_id`, `match_generation` (uuid), `prompt`, `source_lines`, `briskly_snapshot`; опц. `llm_response` (fixture), `enable_mcp`. После успешного `create`+`send` (или сразу для fixture) → **202** `{ accepted: true, phase: "running" }`. Нет ключа/сети/`CursorAgentError` / handshake timeout / нет callback URL или secret → **503**. Невалидное тело → **400**. Фон: stream+wait+parse → колбэк `match_lines` или `error`. |
+| `POST` | `/schedule-ocr` | Vision OCR графика. Секрет до тела. **202** после handshake, фон → колбэк `observations`. Канон не выбирает. См. [SchedulePhoto OCR (RAG)](#schedulephoto-ocr-rag) |
 | `POST` | `/match/abort` | `{ session_id, match_generation }` — глушит success-колбэк этой generation |
 | `POST` | `/capture-token` | Header `X-Briskly-Capture-Secret` → JWT из CDP |
 | `GET` | `/health` | `{ ok: true, service: "briskly-sync" }` |

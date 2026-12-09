@@ -21,8 +21,6 @@ function baseBody(photoKey: string, overrides: Record<string, unknown> = {}): As
     date_to: '2026-08-19',
     restaurant_id: 1,
     category_ids: [3],
-    catalog_scope: [{ id: 10, name: 'Картофельное пюре', category_id: 3, category_name: 'Гарнир' }],
-    aliases_markdown: '| пюре | Картофельное пюре |',
     ...overrides,
   } as AsyncScheduleOcrRequestBody;
 }
@@ -102,7 +100,7 @@ function stubRun(): Run {
 }
 
 describe('handleAsyncScheduleOcr', () => {
-  it('fixture llm_response → 202 и callback с entries', async () => {
+  it('fixture llm_response → 202 и callback с observations', async () => {
     await withPhoto(async ({ root, key }) => {
       const callbacks: unknown[] = [];
       const backgroundTasks: Array<() => Promise<void>> = [];
@@ -122,8 +120,10 @@ describe('handleAsyncScheduleOcr', () => {
         baseBody(key, {
           run_id: runId,
           llm_response: JSON.stringify({
-            entries: [{ raw_title: 'Картофельное пюре', dates: ['2026-08-13'] }],
-            discarded: [],
+            groups: [
+              { date: '2026-08-14', lines: ['Картофельное пюре'] },
+              { date: '2026-08-13', lines: ['Картофельное пюре'] },
+            ],
           }),
         }),
         config,
@@ -135,8 +135,9 @@ describe('handleAsyncScheduleOcr', () => {
       expect(callbacks).toEqual([
         {
           run_id: runId,
-          entries: [{ raw_title: 'Картофельное пюре', dates: ['2026-08-13'] }],
-          discarded: [],
+          observations: [
+            { raw_title: 'Картофельное пюре', dates: ['2026-08-13', '2026-08-14'] },
+          ],
         },
       ]);
     });
@@ -156,7 +157,7 @@ describe('handleAsyncScheduleOcr', () => {
       const config = configWith(root, {
         startScheduleOcrRun,
         awaitCursorRun: async () =>
-          JSON.stringify({ entries: [], discarded: [{ raw_title: 'х', reason: 'dish_not_found' }] }),
+          JSON.stringify({ groups: [{ date: '2026-08-13', lines: ['х'] }] }),
         disposeCursorAgent: async () => undefined,
         scheduleBackground: (task) => {
           backgroundTasks.push(task);
@@ -204,7 +205,7 @@ describe('handleAsyncScheduleOcr', () => {
 
       const result = await handleAsyncScheduleOcr(
         baseBody(key, {
-          llm_response: JSON.stringify({ entries: [], discarded: [] }),
+          llm_response: JSON.stringify({ groups: [] }),
           capture_secret: 'from-body',
         }),
         config,
@@ -213,6 +214,40 @@ describe('handleAsyncScheduleOcr', () => {
       expect(result.status).toBe(202);
       await backgroundTasks[0]!();
       expect(secrets).toEqual(['from-env']);
+    });
+  });
+
+  it('handshake без catalog_scope принимается и не читает словарь', async () => {
+    await withPhoto(async ({ root, key }) => {
+      const backgroundTasks: Array<() => Promise<void>> = [];
+      const readAliasesFile = vi.fn(async () => '| секретный-алиас | Канон |');
+      let promptText = '';
+
+      const startScheduleOcrRun = vi.fn(async (options: { promptText: string }): Promise<StartedScheduleOcrRun> => {
+        promptText = options.promptText;
+        return { agent: stubAgent(), run: stubRun() };
+      });
+
+      const result = await handleAsyncScheduleOcr(
+        baseBody(key, {
+          catalog_scope: [{ id: 10, name: 'КаталожноеБлюдоУникальное', category_id: 3, category_name: 'Гарнир' }],
+          aliases_markdown: '| сырое | КанонИзТела |',
+        }),
+        configWith(root, {
+          readAliasesFile,
+          startScheduleOcrRun,
+          scheduleBackground: (task) => {
+            backgroundTasks.push(task);
+          },
+        }),
+      );
+
+      expect(result).toEqual({ ok: true, status: 202, body: { accepted: true, phase: 'running' } });
+      expect(readAliasesFile).not.toHaveBeenCalled();
+      expect(promptText).not.toContain('КаталожноеБлюдоУникальное');
+      expect(promptText).not.toContain('КанонИзТела');
+      expect(promptText).not.toContain('секретный-алиас');
+      expect(promptText).toContain('"lines"');
     });
   });
 

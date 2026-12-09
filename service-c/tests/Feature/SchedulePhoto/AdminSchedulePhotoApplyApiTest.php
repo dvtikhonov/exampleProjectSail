@@ -115,6 +115,97 @@ class AdminSchedulePhotoApplyApiTest extends TestCase
         ]);
     }
 
+    public function test_apply_sends_only_canonical_names_and_keeps_unresolved_in_the_report(): void
+    {
+        $menu = $this->menuManagerAuth(71_016);
+        $runId = (string) Str::uuid();
+        SchedulePhotoRun::query()->create([
+            'id' => $runId,
+            'status' => SchedulePhotoRunStatus::Matched,
+            'base_url' => 'http://localhost:8083',
+            'date_from' => '2026-08-13',
+            'date_to' => '2026-08-19',
+            'restaurant_id' => 1,
+            'category_ids' => [2],
+            'created_by_max_user_id' => 71_016,
+            'photo_path' => '/tmp/photo.jpg',
+            'observations' => [
+                ['raw_title' => 'пюре', 'dates' => ['2026-08-13'], 'reason' => null],
+                ['raw_title' => 'хз', 'dates' => ['2026-08-14'], 'reason' => null],
+            ],
+            'match_result' => [
+                'matched_count' => 1,
+                'matched' => [[
+                    'raw_title' => 'пюре',
+                    'dish_id' => 10,
+                    'dish_name' => 'Картофельное пюре',
+                    'category_id' => 2,
+                    'category_name' => 'Гарнир',
+                    'dates' => ['2026-08-13'],
+                ]],
+                'issues' => [[
+                    'code' => 'dish_not_found',
+                    'message' => 'не найдено',
+                    'raw_title' => 'хз',
+                    'dates' => ['2026-08-14'],
+                ]],
+                'date_from' => '2026-08-13',
+                'date_to' => '2026-08-19',
+                'applied' => false,
+                'categories_applied' => [],
+            ],
+            'discarded' => [[
+                'raw_title' => 'хз',
+                'reason' => 'dish_not_found',
+                'dates' => ['2026-08-14'],
+            ]],
+        ]);
+
+        $this->mock(SchedulePhotoCatalogScopeBuilderInterface::class, function ($mock): void {
+            $mock->shouldReceive('build')->andReturn([]);
+        });
+
+        $this->mock(SchedulePhotoPhotoTextClientInterface::class, function ($mock): void {
+            $mock->shouldReceive('apply')
+                ->once()
+                ->withArgs(function (
+                    string $baseUrl,
+                    int $restaurantId,
+                    ?array $categoryIds,
+                    string $dateFrom,
+                    string $dateTo,
+                    array $entries,
+                ): bool {
+                    unset($baseUrl, $restaurantId, $categoryIds, $dateFrom, $dateTo);
+                    $this->assertCount(1, $entries);
+                    $this->assertInstanceOf(SchedulePhotoScheduleEntryDto::class, $entries[0]);
+                    $this->assertSame('Картофельное пюре', $entries[0]->name);
+                    $names = array_map(
+                        static fn (SchedulePhotoScheduleEntryDto $entry): string => $entry->name,
+                        $entries,
+                    );
+                    $this->assertNotContains('хз', $names);
+
+                    return true;
+                })
+                ->andReturn(new SchedulePhotoScheduleResultDto(
+                    matchedCount: 1,
+                    matched: [],
+                    issues: [],
+                    dateFrom: '2026-08-13',
+                    dateTo: '2026-08-19',
+                    applied: true,
+                    categoriesApplied: [2],
+                ));
+        });
+
+        $this->postJson($this->endpoint($runId), [], $menu['headers'])
+            ->assertOk()
+            ->assertJsonPath('status', 'applied')
+            ->assertJsonPath('match_result.issues.0.raw_title', 'хз')
+            ->assertJsonPath('discarded.0.raw_title', 'хз');
+    }
+
     public function test_apply_stops_when_matched_count_is_zero(): void
     {
         $menu = $this->menuManagerAuth(71_011);

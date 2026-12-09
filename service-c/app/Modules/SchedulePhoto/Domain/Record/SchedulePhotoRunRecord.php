@@ -16,6 +16,7 @@ readonly class SchedulePhotoRunRecord
     /**
      * @param  list<int>  $categoryIds
      * @param  list<SchedulePhotoDiscardedRowDto>  $discarded
+     * @param  list<SchedulePhotoObservationRecord>|null  $observations  null — колонка не заполнялась (старый прогон)
      */
     public function __construct(
         public string $id,
@@ -29,6 +30,7 @@ readonly class SchedulePhotoRunRecord
         public ?string $photoPath = null,
         public ?SchedulePhotoScheduleResultDto $matchResult = null,
         public array $discarded = [],
+        public ?array $observations = null,
         public ?string $errorMessage = null,
     ) {}
 
@@ -51,6 +53,12 @@ readonly class SchedulePhotoRunRecord
                 static fn (SchedulePhotoDiscardedRowDto $row): array => $row->toArray(),
                 $this->discarded,
             )),
+            'observations' => $this->observations === null
+                ? null
+                : array_values(array_map(
+                    static fn (SchedulePhotoObservationRecord $row): array => $row->toArray(),
+                    $this->observations,
+                )),
             'error_message' => $this->errorMessage,
         ];
     }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\SchedulePhoto\Application\Dto;
 
 use App\Modules\SchedulePhoto\Domain\Enum\SchedulePhotoRunStatus;
+use App\Modules\SchedulePhoto\Domain\Record\SchedulePhotoObservationRecord;
 
 /**
  * Частичное обновление прогона: заданы только изменяемые поля (camelCase).
@@ -16,12 +17,14 @@ readonly class SchedulePhotoRunPatchDto
 {
     /**
      * @param  list<SchedulePhotoDiscardedRowDto>|null  $discarded
+     * @param  list<SchedulePhotoObservationRecord>|null  $observations
      * @param  array{
      *     status?: true,
      *     photoPath?: true,
      *     matchResult?: true,
      *     discarded?: true,
-     *     errorMessage?: true
+     *     errorMessage?: true,
+     *     observations?: true
      * }  $set
      */
     public function __construct(
@@ -30,11 +33,13 @@ readonly class SchedulePhotoRunPatchDto
         public ?SchedulePhotoScheduleResultDto $matchResult = null,
         public ?array $discarded = null,
         public ?string $errorMessage = null,
+        public ?array $observations = null,
         private array $set = [],
     ) {}
 
     /**
      * @param  list<SchedulePhotoDiscardedRowDto>|false|null  $discarded
+     * @param  list<SchedulePhotoObservationRecord>|false|null  $observations
      */
     public static function change(
         SchedulePhotoRunStatus|false $status = false,
@@ -42,6 +47,7 @@ readonly class SchedulePhotoRunPatchDto
         SchedulePhotoScheduleResultDto|false|null $matchResult = false,
         array|false|null $discarded = false,
         string|false|null $errorMessage = false,
+        array|false|null $observations = false,
     ): self {
         $set = [];
         $resolvedStatus = null;
@@ -49,6 +55,7 @@ readonly class SchedulePhotoRunPatchDto
         $resolvedMatchResult = null;
         $resolvedDiscarded = null;
         $resolvedErrorMessage = null;
+        $resolvedObservations = null;
 
         if ($status !== false) {
             $set['status'] = true;
@@ -70,6 +77,10 @@ readonly class SchedulePhotoRunPatchDto
             $set['errorMessage'] = true;
             $resolvedErrorMessage = $errorMessage;
         }
+        if ($observations !== false) {
+            $set['observations'] = true;
+            $resolvedObservations = $observations;
+        }
 
         return new self(
             status: $resolvedStatus,
@@ -77,6 +88,7 @@ readonly class SchedulePhotoRunPatchDto
             matchResult: $resolvedMatchResult,
             discarded: $resolvedDiscarded,
             errorMessage: $resolvedErrorMessage,
+            observations: $resolvedObservations,
             set: $set,
         );
     }
@@ -104,6 +116,11 @@ readonly class SchedulePhotoRunPatchDto
     public function hasErrorMessage(): bool
     {
         return isset($this->set['errorMessage']);
+    }
+
+    public function hasObservations(): bool
+    {
+        return isset($this->set['observations']);
     }
 
     public function isEmpty(): bool

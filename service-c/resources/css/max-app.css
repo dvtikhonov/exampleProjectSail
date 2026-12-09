@@ -3,6 +3,7 @@
 @source '../**/*.blade.php';
 @source '../js/max-app/**/*.vue';
 @source '../js/max-app/**/*.js';
+@source not '../../phototext-dish-aliases.md';
 
 @theme {
     --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;

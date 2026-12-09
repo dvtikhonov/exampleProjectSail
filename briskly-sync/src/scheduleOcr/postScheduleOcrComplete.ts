@@ -2,20 +2,18 @@
  * POST колбэка OCR → PHP /api/food/internal/schedule-photo/ocr-complete.
  */
 
-import type { ScheduleOcrDiscarded, ScheduleOcrEntry } from './parseScheduleOcrJson.js';
+import type { ScheduleOcrObservation } from './parseScheduleOcrJson.js';
 
 export interface ScheduleOcrCompleteSuccessPayload {
   run_id: string;
-  entries: ScheduleOcrEntry[];
-  discarded?: ScheduleOcrDiscarded[];
+  observations: ScheduleOcrObservation[];
   error?: undefined;
 }
 
 export interface ScheduleOcrCompleteErrorPayload {
   run_id: string;
   error: string;
-  entries?: undefined;
-  discarded?: ScheduleOcrDiscarded[];
+  observations?: undefined;
 }
 
 export type ScheduleOcrCompletePayload =

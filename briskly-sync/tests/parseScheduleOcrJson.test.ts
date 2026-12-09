@@ -2,83 +2,65 @@ import { describe, expect, it } from 'vitest';
 import { parseScheduleOcrJson } from '../src/scheduleOcr/parseScheduleOcrJson.js';
 
 describe('parseScheduleOcrJson', () => {
-  it('парсит чистый JSON', () => {
-    const parsed = parseScheduleOcrJson(
-      JSON.stringify({
-        entries: [{ raw_title: 'Картофельное пюре', dates: ['2026-08-13', '2026-08-14'] }],
-        discarded: [{ raw_title: 'хз', reason: 'dish_not_found' }],
-      }),
-    );
-    expect(parsed.entries).toEqual([
+  it('собирает наблюдения из groups[].lines и склеивает даты', () => {
+    const parsed = parseScheduleOcrJson(JSON.stringify({
+      groups: [
+        { date: '2026-08-14', lines: ['Картофельное пюре', 'хз'] },
+        { date: '2026-08-13', lines: ['Картофельное пюре'] },
+      ],
+    }));
+
+    expect(parsed.observations).toEqual([
       { raw_title: 'Картофельное пюре', dates: ['2026-08-13', '2026-08-14'] },
+      { raw_title: 'хз', dates: ['2026-08-14'] },
     ]);
-    expect(parsed.discarded).toEqual([{ raw_title: 'хз', reason: 'dish_not_found', dates: [] }]);
   });
 
-  it('сохраняет даты discarded — только дни с фото', () => {
-    const parsed = parseScheduleOcrJson(
-      JSON.stringify({
-        entries: [],
-        discarded: [{
-          raw_title: 'Ветчинный',
-          reason: 'dish_not_found',
-          dates: ['2026-08-15', '2026-08-15', 'нет'],
-        }],
-      }),
-    );
-    expect(parsed.discarded).toEqual([{
-      raw_title: 'Ветчинный',
-      reason: 'dish_not_found',
-      dates: ['2026-08-15'],
-    }]);
-  });
-
-  it('принимает name как алиас raw_title и fences', () => {
-    const parsed = parseScheduleOcrJson(`\`\`\`json
-{"entries":[{"name":"Суп","dates":["2026-08-13"]}],"discarded":[]}
-\`\`\``);
-    expect(parsed.entries[0]?.raw_title).toBe('Суп');
-  });
-
-  it('дата заголовка группы копируется на entries и discarded', () => {
+  it('копирует reason группы на строки вне окна', () => {
     const parsed = parseScheduleOcrJson(JSON.stringify({
       groups: [
         {
-          date: '2026-10-26',
-          entries: [{ raw_title: 'Салат «Обжорка»' }],
-          discarded: [{ raw_title: 'Смак', reason: 'dish_not_found' }],
-        },
-        {
-          date: '2026-10-27',
-          entries: [{ name: 'Салат «Греческий»' }],
-          discarded: [],
+          date: '2026-08-01',
+          reason: 'out_of_window',
+          lines: ['Суп', { raw_title: 'Хлеб' }],
         },
       ],
     }));
-    expect(parsed.entries).toEqual([
-      { raw_title: 'Салат «Обжорка»', dates: ['2026-10-26'] },
-      { raw_title: 'Салат «Греческий»', dates: ['2026-10-27'] },
-    ]);
-    expect(parsed.discarded).toEqual([
-      { raw_title: 'Смак', reason: 'dish_not_found', dates: ['2026-10-26'] },
+
+    expect(parsed.observations).toEqual([
+      { raw_title: 'Суп', dates: ['2026-08-01'], reason: 'out_of_window' },
+      { raw_title: 'Хлеб', dates: ['2026-08-01'], reason: 'out_of_window' },
     ]);
   });
 
-  it('несколько дат на группе не размазываются на блюда', () => {
+  it('принимает name у объекта строки и fences', () => {
+    const parsed = parseScheduleOcrJson(`\`\`\`json
+{"groups":[{"date":"2026-08-13","lines":[{"name":"Суп"}]}]}
+\`\`\``);
+
+    expect(parsed.observations).toEqual([
+      { raw_title: 'Суп', dates: ['2026-08-13'] },
+    ]);
+  });
+
+  it('несколько дат на группе не размазываются на строки', () => {
     const parsed = parseScheduleOcrJson(JSON.stringify({
       groups: [{
-        dates: ['2026-10-26', '2026-10-27', '2026-10-28', '2026-10-29', '2026-10-30', '2026-10-31', '2026-11-01'],
-        entries: [],
-        discarded: [{ raw_title: 'Смак', reason: 'dish_not_found', dates: ['2026-10-28'] }],
+        dates: ['2026-10-26', '2026-10-27'],
+        lines: ['Смак'],
       }],
     }));
-    expect(parsed.discarded).toEqual([
-      { raw_title: 'Смак', reason: 'dish_not_found', dates: ['2026-10-28'] },
-    ]);
+
+    expect(parsed.observations).toEqual([]);
   });
 
-  it('пустые entries допустимы', () => {
-    const parsed = parseScheduleOcrJson('{"entries":[],"discarded":[]}');
-    expect(parsed.entries).toEqual([]);
+  it('пустые groups допустимы', () => {
+    const parsed = parseScheduleOcrJson('{"groups":[]}');
+    expect(parsed.observations).toEqual([]);
+  });
+
+  it('без groups это ошибка, а не пустой успех', () => {
+    expect(() => parseScheduleOcrJson('{"entries":[{"raw_title":"Суп","dates":["2026-08-13"]}]}'))
+      .toThrow(/groups/);
   });
 });
