@@ -15,6 +15,9 @@ use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoAliasDictionaryInter
  * Точное короткое имя при этом не смешивается с длинным вариантом.
  * Обрезанное окончание («тушен» → «тушеная») — только если кандидатов всё ещё нет
  * и такое блюдо ровно одно. Хвост не длиннее 3 букв: «карт» не становится «картофель».
+ * Если и этого нет — слова строки целиком входят в имя без состава в скобках,
+ * и такое блюдо в переданном scope ровно одно («Кальмарик» → «Салат "Кальмарик"»).
+ * Scope уже ограничен категориями прогона: блюда других категорий сюда не попадают.
  */
 final class SchedulePhotoScopeLexicon
 {
@@ -39,7 +42,12 @@ final class SchedulePhotoScopeLexicon
             return $withoutComposition;
         }
 
-        return $this->abbreviatedCandidates($scope, $phrase);
+        $abbreviated = $this->abbreviatedCandidates($scope, $phrase);
+        if ($abbreviated !== []) {
+            return $abbreviated;
+        }
+
+        return $this->containedCandidates($scope, $phrase);
     }
 
     /**
@@ -152,6 +160,61 @@ final class SchedulePhotoScopeLexicon
         }
 
         return $shortened;
+    }
+
+    /**
+     * Слова строки — целые слова более длинного имени без состава в скобках.
+     * Ищутся только блюда переданного scope, то есть выбранных категорий прогона.
+     * Несколько таких блюд возвращаются все: retrieval оставит строку неоднозначной.
+     *
+     * @param  list<SchedulePhotoCatalogScopeDishDto>  $scope
+     * @return list<SchedulePhotoCatalogScopeDishDto>
+     */
+    private function containedCandidates(array $scope, string $phrase): array
+    {
+        $needle = $this->tokens->ordered($phrase);
+        if ($needle === []) {
+            return [];
+        }
+
+        $found = [];
+        $seen = [];
+        foreach ($scope as $dish) {
+            $dishTokens = $this->tokens->ordered($this->withoutComposition($dish->name));
+            if (! $this->containsWholeWords($needle, $dishTokens)) {
+                continue;
+            }
+            if (isset($seen[$dish->id])) {
+                continue;
+            }
+            $seen[$dish->id] = true;
+            $found[] = $dish;
+        }
+
+        return $found;
+    }
+
+    /**
+     * Каждое слово строки есть в имени блюда, и у блюда есть хотя бы одно лишнее слово.
+     *
+     * @param  list<string>  $needle
+     * @param  list<string>  $dishTokens
+     */
+    private function containsWholeWords(array $needle, array $dishTokens): bool
+    {
+        if ($needle === [] || count($dishTokens) <= count($needle)) {
+            return false;
+        }
+
+        $available = array_count_values($dishTokens);
+        foreach ($needle as $token) {
+            if (($available[$token] ?? 0) < 1) {
+                return false;
+            }
+            $available[$token]--;
+        }
+
+        return true;
     }
 
     /**

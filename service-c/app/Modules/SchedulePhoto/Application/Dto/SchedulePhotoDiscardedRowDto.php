@@ -7,7 +7,8 @@ namespace App\Modules\SchedulePhoto\Application\Dto;
 /**
  * Строка discarded (LLM до match): raw_title, reason, даты с фото.
  *
- * note и alias_title появляются, когда строка — список блюд и целиком не режется.
+ * note и alias_title остаются у сырой строки, которая ещё хранится целиком:
+ * алиас пишется только на один кусок без канона.
  */
 readonly class SchedulePhotoDiscardedRowDto
 {

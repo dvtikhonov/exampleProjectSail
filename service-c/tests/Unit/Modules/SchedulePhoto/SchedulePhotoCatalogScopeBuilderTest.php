@@ -37,6 +37,13 @@ final class SchedulePhotoCatalogScopeBuilderTest extends TestCase
         $this->assertSame('Пюре', $scope[0]->name);
         $this->assertSame(2, $scope[0]->categoryId);
         $this->assertSame('Гарнир', $scope[0]->categoryName);
+        $this->assertSame(
+            [2],
+            array_values(array_unique(array_map(
+                static fn (SchedulePhotoCatalogScopeDishDto $dish): int => $dish->categoryId,
+                $scope,
+            ))),
+        );
     }
 
     #[Test]

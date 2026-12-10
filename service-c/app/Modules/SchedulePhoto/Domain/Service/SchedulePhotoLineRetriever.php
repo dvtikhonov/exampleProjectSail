@@ -14,10 +14,14 @@ use App\Modules\SchedulePhoto\Domain\Record\SchedulePhotoRetrievedLineRecord;
  * Сопоставляет агрегированные сырые строки OCR с блюдами catalog scope.
  *
  * Алиас обязателен, если он есть: канон проверяется в scope, без отката к сырому имени.
- * Без алиаса — один кандидат по тому же ключу или по перестановке тех же значимых слов.
- * Если строка не найдена как одно блюдо, она режется по каталогу: полное однозначное
- * покрытие даёт несколько matched-строк. Частичный список остаётся ненайденным.
- * Ноль или больше одного кандидата остаются неразрешёнными.
+ * Без алиаса — один кандидат по тому же ключу, по перестановке тех же значимых слов
+ * или по целым словам более длинного имени, если такое блюдо в scope ровно одно.
+ * Scope — только выбранные категории прогона.
+ * Если строка не найдена как одно блюдо, она режется по каталогу.
+ * Полное однозначное покрытие даёт несколько matched-строк.
+ * Список по «;» и «,», в котором хотя бы один кусок — одно блюдо, даёт строку на каждый кусок:
+ * найденное блюдо — matched, кусок без канона — not_found, несколько кандидатов — ambiguous.
+ * Ноль или больше одного кандидата у целой строки остаются неразрешёнными.
  */
 final class SchedulePhotoLineRetriever
 {
@@ -85,6 +89,21 @@ final class SchedulePhotoLineRetriever
         }
 
         $split = $this->splitter->split($observation->rawTitle, $scope);
+        if ($split->hasSeparateLines() && $split->segments !== null) {
+            $lines = [];
+            foreach ($split->segments as $segment) {
+                $lines[] = $this->line(
+                    new SchedulePhotoObservationRecord($segment->title, $observation->dates),
+                    $segment->decision,
+                    dish: $segment->dish,
+                    candidates: $segment->candidates,
+                    aliasFragment: $segment->aliasFragment,
+                );
+            }
+
+            return $lines;
+        }
+
         if ($split->isComplete() && $split->parts !== null) {
             $lines = [];
             foreach ($split->parts as $part) {

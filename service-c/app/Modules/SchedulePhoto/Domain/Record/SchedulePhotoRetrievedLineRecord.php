@@ -12,7 +12,8 @@ use App\Modules\SchedulePhoto\Domain\Enum\SchedulePhotoLineDecision;
  *
  * Составная OCR-строка может дать несколько таких записей.
  * dish заполнен только при matched. candidates — при ambiguous.
- * reason при not_found — пояснение частичного разреза. aliasFragment — кусок для алиаса.
+ * reason при not_found — пояснение, если строка целиком не разобрана.
+ * aliasFragment — кусок для алиаса, когда сырой текст строки уже этот кусок или ещё вся строка.
  */
 readonly class SchedulePhotoRetrievedLineRecord
 {

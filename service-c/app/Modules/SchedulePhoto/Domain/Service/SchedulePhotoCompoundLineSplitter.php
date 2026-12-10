@@ -6,14 +6,16 @@ namespace App\Modules\SchedulePhoto\Domain\Service;
 
 use App\Modules\SchedulePhoto\Application\Dto\SchedulePhotoCatalogScopeDishDto;
 use App\Modules\SchedulePhoto\Application\Port\SchedulePhotoAliasDictionaryInterface;
+use App\Modules\SchedulePhoto\Domain\Enum\SchedulePhotoLineDecision;
 
 /**
  * Режет сырую OCR-строку на блюда текущего catalog scope.
  *
  * Сначала вся строка должна быть не найдена как одно блюдо: это делает retrieval.
- * Здесь «;» и «,» — список, пробел — покрытие именами каталога. Принимается только
- * полное однозначное покрытие из двух и более блюд. Частичный список не применяется:
- * алиас допустим лишь на один кусок без канона.
+ * Здесь «;» и «,» — список, пробел — покрытие именами каталога.
+ * Если в списке по знакам препинания хотя бы один кусок — одно блюдо, каждый кусок
+ * становится своей строкой. Алиас на всю сырую строку не пишется.
+ * Покрытие по пробелам принимается только целиком и однозначно.
  */
 final class SchedulePhotoCompoundLineSplitter
 {
@@ -35,7 +37,7 @@ final class SchedulePhotoCompoundLineSplitter
     public function split(string $rawTitle, array $scope): SchedulePhotoCompoundSplit
     {
         $punctuation = $this->punctuationSplit($rawTitle, $scope);
-        if ($punctuation !== null && $punctuation->isComplete()) {
+        if ($punctuation !== null && ($punctuation->isComplete() || $punctuation->hasSeparateLines())) {
             return $punctuation;
         }
 
@@ -60,6 +62,9 @@ final class SchedulePhotoCompoundLineSplitter
     /**
      * Список по «;» и «,». null — разделителя нет или ни один кусок не узнал каталог.
      *
+     * Хотя бы одно однозначное блюдо разводит куски по отдельным строкам.
+     * note и aliasFragment остаются, чтобы целую сырую строку не записать одним алиасом.
+     *
      * @param  list<SchedulePhotoCatalogScopeDishDto>  $scope
      */
     private function punctuationSplit(string $rawTitle, array $scope): ?SchedulePhotoCompoundSplit
@@ -79,6 +84,7 @@ final class SchedulePhotoCompoundLineSplitter
 
         $recognized = 0;
         $parts = [];
+        $segments = [];
         $foundNames = [];
         $ambiguousTitles = [];
         $missingTitles = [];
@@ -88,6 +94,11 @@ final class SchedulePhotoCompoundLineSplitter
             if ($classified['kind'] === 'dish' && $classified['dish'] !== null) {
                 $recognized++;
                 $parts[] = new SchedulePhotoCompoundSplitPart($classified['title'], $classified['dish']);
+                $segments[] = new SchedulePhotoCompoundSegment(
+                    $classified['title'],
+                    SchedulePhotoLineDecision::Matched,
+                    dish: $classified['dish'],
+                );
                 $foundNames[] = '«'.$classified['dish']->name.'»';
 
                 continue;
@@ -96,11 +107,21 @@ final class SchedulePhotoCompoundLineSplitter
             if ($classified['kind'] === 'ambiguous') {
                 $recognized++;
                 $ambiguousTitles[] = $classified['title'];
+                $segments[] = new SchedulePhotoCompoundSegment(
+                    $classified['title'],
+                    SchedulePhotoLineDecision::Ambiguous,
+                    candidates: $classified['candidates'],
+                );
 
                 continue;
             }
 
             $missingTitles[] = $classified['title'];
+            $segments[] = new SchedulePhotoCompoundSegment(
+                $classified['title'],
+                SchedulePhotoLineDecision::NotFound,
+                aliasFragment: $classified['title'],
+            );
         }
 
         if ($recognized === 0) {
@@ -113,9 +134,18 @@ final class SchedulePhotoCompoundLineSplitter
 
         $needsHuman = [...$ambiguousTitles, ...$missingTitles];
         $aliasFragment = count($needsHuman) === 1 ? $needsHuman[0] : null;
+        $note = $this->punctuationNote($foundNames, $ambiguousTitles, $missingTitles, $aliasFragment);
+
+        if ($parts !== []) {
+            return new SchedulePhotoCompoundSplit(
+                note: $note,
+                aliasFragment: $aliasFragment,
+                segments: $segments,
+            );
+        }
 
         return new SchedulePhotoCompoundSplit(
-            note: $this->punctuationNote($foundNames, $ambiguousTitles, $missingTitles, $aliasFragment),
+            note: $note,
             aliasFragment: $aliasFragment,
         );
     }
@@ -250,7 +280,7 @@ final class SchedulePhotoCompoundLineSplitter
 
     /**
      * @param  list<SchedulePhotoCatalogScopeDishDto>  $scope
-     * @return array{kind: 'dish'|'ambiguous'|'none', title: string, dish: ?SchedulePhotoCatalogScopeDishDto}
+     * @return array{kind: 'dish'|'ambiguous'|'none', title: string, dish: ?SchedulePhotoCatalogScopeDishDto, candidates: list<SchedulePhotoCatalogScopeDishDto>}
      */
     private function classifyPhrase(string $phrase, array $scope): array
     {
@@ -268,42 +298,42 @@ final class SchedulePhotoCompoundLineSplitter
             return ['title' => $trimmed, ...$direct];
         }
 
-        return ['kind' => 'none', 'title' => $stripped, 'dish' => null];
+        return ['kind' => 'none', 'title' => $stripped, 'dish' => null, 'candidates' => []];
     }
 
     /**
      * @param  list<SchedulePhotoCatalogScopeDishDto>  $scope
-     * @return array{kind: 'dish'|'ambiguous'|'none', dish: ?SchedulePhotoCatalogScopeDishDto}
+     * @return array{kind: 'dish'|'ambiguous'|'none', dish: ?SchedulePhotoCatalogScopeDishDto, candidates: list<SchedulePhotoCatalogScopeDishDto>}
      */
     private function classify(string $phrase, array $scope): array
     {
         if (trim($phrase) === '') {
-            return ['kind' => 'none', 'dish' => null];
+            return ['kind' => 'none', 'dish' => null, 'candidates' => []];
         }
 
         $found = $this->lexicon->catalogCandidates($scope, $phrase);
 
         if (count($found) === 1) {
-            return ['kind' => 'dish', 'dish' => $found[0]];
+            return ['kind' => 'dish', 'dish' => $found[0], 'candidates' => []];
         }
         if (count($found) > 1) {
-            return ['kind' => 'ambiguous', 'dish' => null];
+            return ['kind' => 'ambiguous', 'dish' => null, 'candidates' => $found];
         }
 
         $canon = $this->aliasDictionary->resolveCanon($phrase);
         if ($canon === null || trim($canon) === '') {
-            return ['kind' => 'none', 'dish' => null];
+            return ['kind' => 'none', 'dish' => null, 'candidates' => []];
         }
 
         $aliased = $this->uniqueById($this->scopeDishLookup->findScopeDishes($scope, $canon));
         if (count($aliased) === 1) {
-            return ['kind' => 'dish', 'dish' => $aliased[0]];
+            return ['kind' => 'dish', 'dish' => $aliased[0], 'candidates' => []];
         }
         if (count($aliased) > 1) {
-            return ['kind' => 'ambiguous', 'dish' => null];
+            return ['kind' => 'ambiguous', 'dish' => null, 'candidates' => $aliased];
         }
 
-        return ['kind' => 'none', 'dish' => null];
+        return ['kind' => 'none', 'dish' => null, 'candidates' => []];
     }
 
     private function stripTrailingSentencePunctuation(string $value): string
