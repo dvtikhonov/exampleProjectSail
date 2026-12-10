@@ -253,6 +253,53 @@ MD);
     }
 
     #[Test]
+    public function contained_words_match_the_only_dish_in_the_selected_categories(): void
+    {
+        $lines = $this->retriever('')->retrieve(
+            [new SchedulePhotoObservationRecord('Кальмарик', ['2026-08-13'])],
+            [
+                $this->dish(1, 'Салат "Кальмарик"', 3, 'Салаты'),
+                $this->dish(2, 'Борщ', 4, 'Супы'),
+            ],
+        );
+
+        $this->assertCount(1, $lines);
+        $this->assertSame(SchedulePhotoLineDecision::Matched, $lines[0]->decision);
+        $this->assertSame(1, $lines[0]->dish?->id);
+        $this->assertSame('Салат "Кальмарик"', $lines[0]->dish?->name);
+        $this->assertSame(3, $lines[0]->dish?->categoryId);
+    }
+
+    #[Test]
+    public function contained_words_in_two_selected_categories_stay_ambiguous(): void
+    {
+        $lines = $this->retriever('')->retrieve(
+            [new SchedulePhotoObservationRecord('Кальмарик', ['2026-08-13'])],
+            [
+                $this->dish(1, 'Салат "Кальмарик"', 3, 'Салаты'),
+                $this->dish(2, 'Кальмарик жареный', 8, 'Горячее'),
+            ],
+        );
+
+        $this->assertCount(1, $lines);
+        $this->assertAmbiguousIds($lines[0], [1, 2]);
+    }
+
+    #[Test]
+    public function parenthetical_ingredients_do_not_count_as_contained_words(): void
+    {
+        $lines = $this->retriever('')->retrieve(
+            [new SchedulePhotoObservationRecord('яйцо', ['2026-08-13'])],
+            [
+                $this->dish(1, 'Салат "Кальмарик" (кальмар, крабовые палочки, яйцо)', 3, 'Салаты'),
+            ],
+        );
+
+        $this->assertCount(1, $lines);
+        $this->assertUnresolved($lines[0], SchedulePhotoLineDecision::NotFound);
+    }
+
+    #[Test]
     public function parenthetical_composition_does_not_block_a_semicolon_split(): void
     {
         $lines = $this->retriever('')->retrieve(
@@ -379,25 +426,100 @@ MD);
             ],
         );
 
-        $this->assertCount(1, $lines);
-        $this->assertUnresolved($lines[0], SchedulePhotoLineDecision::NotFound);
-        $this->assertSame('карт. с зеленью', $lines[0]->aliasFragment);
+        $this->assertCount(2, $lines);
+        $this->assertSame(
+            [['макароны', 8, 'Макароны']],
+            $this->matchedPairs([$lines[0]]),
+        );
+        $this->assertSame('карт. с зеленью', $lines[1]->rawTitle);
+        $this->assertUnresolved($lines[1], SchedulePhotoLineDecision::NotFound);
+        $this->assertSame('карт. с зеленью', $lines[1]->aliasFragment);
+        $this->assertSame(['2026-08-13'], $lines[1]->dates);
     }
 
     #[Test]
-    public function partial_comma_list_stays_unresolved_and_names_the_missing_piece(): void
+    public function partial_comma_list_keeps_the_matched_dish_and_the_missing_piece(): void
     {
         $lines = $this->retriever('')->retrieve(
             [new SchedulePhotoObservationRecord('макароны, карт. с зеленью.', ['2026-08-13'])],
             [$this->dish(8, 'Макароны', 2, 'Гарнир')],
         );
 
-        $this->assertCount(1, $lines);
-        $this->assertUnresolved($lines[0], SchedulePhotoLineDecision::NotFound);
-        $this->assertSame('макароны, карт. с зеленью.', $lines[0]->rawTitle);
-        $this->assertSame('карт. с зеленью', $lines[0]->aliasFragment);
-        $this->assertStringContainsString('«Макароны»', (string) $lines[0]->reason);
-        $this->assertStringContainsString('«карт. с зеленью»', (string) $lines[0]->reason);
+        $this->assertCount(2, $lines);
+        $this->assertSame(
+            [['макароны', 8, 'Макароны']],
+            $this->matchedPairs([$lines[0]]),
+        );
+        $this->assertSame('карт. с зеленью', $lines[1]->rawTitle);
+        $this->assertUnresolved($lines[1], SchedulePhotoLineDecision::NotFound);
+        $this->assertSame('карт. с зеленью', $lines[1]->aliasFragment);
+        $this->assertSame(['2026-08-13'], $lines[0]->dates);
+        $this->assertSame(['2026-08-13'], $lines[1]->dates);
+    }
+
+    #[Test]
+    public function semicolon_list_keeps_the_matched_dish_and_the_unknown_piece(): void
+    {
+        $lines = $this->retriever('')->retrieve(
+            [new SchedulePhotoObservationRecord('овощи на пару; рис от', ['2026-08-13'])],
+            [
+                $this->dish(4, 'Овощи на пару (брокколи, цветная капуста)', 2, 'Гарнир'),
+                $this->dish(6, 'Рис', 2, 'Гарнир'),
+            ],
+        );
+
+        $this->assertCount(2, $lines);
+        $this->assertSame(
+            [['овощи на пару', 4, 'Овощи на пару (брокколи, цветная капуста)']],
+            $this->matchedPairs([$lines[0]]),
+        );
+        $this->assertSame('рис от', $lines[1]->rawTitle);
+        $this->assertUnresolved($lines[1], SchedulePhotoLineDecision::NotFound);
+        $this->assertSame('рис от', $lines[1]->aliasFragment);
+        $this->assertSame(['2026-08-13'], $lines[1]->dates);
+    }
+
+    #[Test]
+    public function punctuation_list_splits_every_chunk_when_one_dish_is_known(): void
+    {
+        $lines = $this->retriever('')->retrieve(
+            [new SchedulePhotoObservationRecord('суп, хз, фигня', ['2026-08-13'])],
+            [$this->dish(4, 'Суп', 3, 'Супы')],
+        );
+
+        $this->assertCount(3, $lines);
+        $this->assertSame(
+            [['суп', 4, 'Суп']],
+            $this->matchedPairs([$lines[0]]),
+        );
+        $this->assertSame('хз', $lines[1]->rawTitle);
+        $this->assertUnresolved($lines[1], SchedulePhotoLineDecision::NotFound);
+        $this->assertSame('хз', $lines[1]->aliasFragment);
+        $this->assertSame('фигня', $lines[2]->rawTitle);
+        $this->assertUnresolved($lines[2], SchedulePhotoLineDecision::NotFound);
+        $this->assertSame('фигня', $lines[2]->aliasFragment);
+    }
+
+    #[Test]
+    public function punctuation_list_keeps_a_matched_dish_beside_an_ambiguous_chunk(): void
+    {
+        $lines = $this->retriever('')->retrieve(
+            [new SchedulePhotoObservationRecord('овощи на пару; рис', ['2026-08-13'])],
+            [
+                $this->dish(4, 'Овощи на пару', 2, 'Гарнир'),
+                $this->dish(6, 'Рис', 2, 'Гарнир'),
+                $this->dish(7, 'Рис', 8, 'Горячее'),
+            ],
+        );
+
+        $this->assertCount(2, $lines);
+        $this->assertSame(
+            [['овощи на пару', 4, 'Овощи на пару']],
+            $this->matchedPairs([$lines[0]]),
+        );
+        $this->assertSame('рис', $lines[1]->rawTitle);
+        $this->assertAmbiguousIds($lines[1], [6, 7]);
+        $this->assertNull($lines[1]->aliasFragment);
     }
 
     #[Test]
