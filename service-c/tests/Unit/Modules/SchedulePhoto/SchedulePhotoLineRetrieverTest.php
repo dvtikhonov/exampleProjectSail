@@ -363,6 +363,52 @@ MD);
     }
 
     #[Test]
+    public function single_word_inside_a_longer_name_matches_that_dish(): void
+    {
+        $lines = $this->retriever('')->retrieve(
+            [new SchedulePhotoObservationRecord('Кальмарик', ['2026-08-13'])],
+            [
+                $this->dish(14, 'Салат "Кальмарик"', 3, 'Салаты'),
+                $this->dish(15, 'Кальмары в сметанном соусе', 1, 'Горячее'),
+            ],
+        );
+
+        $this->assertCount(1, $lines);
+        $this->assertSame(SchedulePhotoLineDecision::Matched, $lines[0]->decision);
+        $this->assertSame(14, $lines[0]->dish?->id);
+        $this->assertSame('Салат "Кальмарик"', $lines[0]->dish?->name);
+        $this->assertSame([], $lines[0]->candidates);
+    }
+
+    #[Test]
+    public function single_word_shared_by_two_purees_stays_ambiguous(): void
+    {
+        $lines = $this->retriever('')->retrieve(
+            [new SchedulePhotoObservationRecord('пюре', ['2026-08-13'])],
+            [
+                $this->dish(11, 'Картофельное пюре', 2, 'Гарнир'),
+                $this->dish(12, 'Картофельное пюре с молоком', 2, 'Гарнир'),
+            ],
+        );
+
+        $this->assertAmbiguousIds($lines[0], [11, 12]);
+    }
+
+    #[Test]
+    public function word_that_appears_only_inside_parentheses_stays_not_found(): void
+    {
+        $lines = $this->retriever('')->retrieve(
+            [new SchedulePhotoObservationRecord('яйцо', ['2026-08-13'])],
+            [
+                $this->dish(20, 'Салат "Кальмарик" (кальмар, крабовые палочки, яйцо)', 3, 'Салаты'),
+                $this->dish(21, 'Салат с ветчиной (ветчина, яйцо, свежий огурец, сыр, майонез)', 3, 'Салаты'),
+            ],
+        );
+
+        $this->assertUnresolved($lines[0], SchedulePhotoLineDecision::NotFound);
+    }
+
+    #[Test]
     public function semicolon_list_strips_trailing_period_and_splits(): void
     {
         $lines = $this->retriever('')->retrieve(
