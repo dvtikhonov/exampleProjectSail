@@ -103,7 +103,7 @@ flowchart TB
 
 ## SchedulePhoto OCR (RAG)
 
-Тот же sidecar, другой контракт. Модель видит фото и окно из 7 дней и возвращает сырые надписи. Каталог, словарь алиасов и выбор канона — в PHP (`SchedulePhotoLineRetriever`). Подробности retrieval, составных строк и apply — [service-c/docs/SCHEDULE_PHOTO_RAG.md](../service-c/docs/SCHEDULE_PHOTO_RAG.md).
+Тот же sidecar, другой контракт. Модель видит фото и окно из 7 дней и возвращает сырые надписи. Каталог, словарь алиасов и выбор канона — в PHP (`SchedulePhotoLineRetriever`). Схема RAG, retrieval, составные строки и apply — [service-c/docs/SCHEDULE_PHOTO_RAG.md](../service-c/docs/SCHEDULE_PHOTO_RAG.md).
 
 ```mermaid
 sequenceDiagram
