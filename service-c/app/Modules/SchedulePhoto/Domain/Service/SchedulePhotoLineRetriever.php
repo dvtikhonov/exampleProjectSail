@@ -15,8 +15,10 @@ use App\Modules\SchedulePhoto\Domain\Record\SchedulePhotoRetrievedLineRecord;
  *
  * Алиас обязателен, если он есть: канон проверяется в scope, без отката к сырому имени.
  * Без алиаса — один кандидат по тому же ключу или по перестановке тех же значимых слов.
- * Если строка не найдена как одно блюдо, она режется по каталогу: полное однозначное
- * покрытие даёт несколько matched-строк. Частичный список остаётся ненайденным.
+ * Если строка не найдена как одно блюдо, она режется по каталогу.
+ * Полное однозначное покрытие даёт несколько matched-строк.
+ * Список по «;» и «,», где хотя бы один кусок уже блюдо каталога, даёт отдельную
+ * строку на каждый кусок: matched, ambiguous или not_found. Алиас — на кусок без канона.
  * Пустой разрез ещё ищет одно значимое слово как отдельный токен имени без скобок.
  * Ноль или больше одного кандидата остаются неразрешёнными.
  */
@@ -99,6 +101,10 @@ final class SchedulePhotoLineRetriever
             return $lines;
         }
 
+        if ($split->hasSeparateLines() && $split->segments !== null) {
+            return $this->linesFromSegments($observation, $split->segments);
+        }
+
         if ($split->note !== null) {
             return [$this->line(
                 $observation,
@@ -119,6 +125,30 @@ final class SchedulePhotoLineRetriever
         }
 
         return [$whole];
+    }
+
+    /**
+     * Каждый кусок списка по «;» или «,» — своя строка с тем же решением, что у куска.
+     *
+     * @param  list<SchedulePhotoCompoundSegment>  $segments
+     * @return list<SchedulePhotoRetrievedLineRecord>
+     */
+    private function linesFromSegments(
+        SchedulePhotoObservationRecord $observation,
+        array $segments,
+    ): array {
+        $lines = [];
+        foreach ($segments as $segment) {
+            $lines[] = $this->line(
+                new SchedulePhotoObservationRecord($segment->title, $observation->dates),
+                $segment->decision,
+                dish: $segment->dish,
+                candidates: $segment->candidates,
+                aliasFragment: $segment->aliasFragment,
+            );
+        }
+
+        return $lines;
     }
 
     /**
