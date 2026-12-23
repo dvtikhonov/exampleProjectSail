@@ -9,7 +9,8 @@ use Illuminate\Validation\Rule;
 
 /**
  * Валидация POST /internal/messenger-choice/clicks.
- * Поля визита те же, что у страницы. messenger — telegram или max, не ник и не URL бота.
+ * Поля визита те же, что у страницы. messenger — telegram, max или eda.yandex.ru,
+ * не ник бота и не URL назначения.
  */
 class LogMessengerChoiceClickRequest extends LogMessengerChoiceRequest
 {

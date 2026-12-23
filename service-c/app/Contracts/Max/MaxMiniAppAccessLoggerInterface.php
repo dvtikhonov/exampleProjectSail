@@ -23,7 +23,7 @@ interface MaxMiniAppAccessLoggerInterface
     public function logMessengerChoicePageRequest(MaxMiniAppAccessContextDto $context): void;
 
     /**
-     * Логирует клик по мессенджеру. В контекст попадает код выбора, не адрес бота.
+     * Логирует клик по переходу. В контекст попадает код выбора, не адрес бота и не адрес ресторана.
      */
     public function logMessengerChoiceClick(MaxMiniAppAccessContextDto $context, MessengerChoice $choice): void;
 

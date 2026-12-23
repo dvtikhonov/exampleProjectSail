@@ -27,5 +27,8 @@ class MessengerBotLinksTest {
         assertTrue(ChosenMessenger.fromCode("id421816864057_bot").isEmpty());
         assertEquals(ChosenMessenger.TELEGRAM, ChosenMessenger.fromCode("telegram").orElseThrow());
         assertEquals(ChosenMessenger.MAX, ChosenMessenger.fromCode("max").orElseThrow());
+        assertEquals(ChosenMessenger.YANDEX_EDA, ChosenMessenger.fromCode("eda").orElseThrow());
+        assertEquals("eda.yandex.ru", ChosenMessenger.YANDEX_EDA.code());
+        assertTrue(ChosenMessenger.fromCode("eda.yandex.ru").isEmpty());
     }
 }

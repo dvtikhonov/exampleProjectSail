@@ -45,8 +45,10 @@ class MessengerChoicePageTest {
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("/messenger/go/telegram")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("MAX")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("/messenger/go/max")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/messenger/go/eda")))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("t.me"))))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("max.ru"))))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("eda.yandex.ru"))))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("_bot"))));
 
         verify(visitLogger).logVisit(new MessengerChoiceVisit(

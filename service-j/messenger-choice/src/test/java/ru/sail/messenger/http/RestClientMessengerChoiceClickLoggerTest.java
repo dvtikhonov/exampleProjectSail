@@ -68,6 +68,23 @@ class RestClientMessengerChoiceClickLoggerTest {
     }
 
     @Test
+    void itPostsYandexEdaCodeWithoutRestaurantUrl() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo(LOG_URL))
+                .andExpect(jsonPath("$.messenger").value("eda.yandex.ru"))
+                .andExpect(jsonPath("$.url").doesNotExist())
+                .andRespond(withSuccess());
+
+        logger(builder, LOG_URL, "secret").logClick(new MessengerChoiceClick(
+                new MessengerChoiceVisit("example.test", "203.0.113.8", "agent"),
+                ChosenMessenger.YANDEX_EDA
+        ));
+
+        server.verify();
+    }
+
+    @Test
     void itDoesNotCallWhenHostIsNotAllowed() {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();

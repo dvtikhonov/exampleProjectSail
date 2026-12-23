@@ -54,6 +54,23 @@ class MessengerChoiceLinkTest {
     }
 
     @Test
+    void itLogsYandexEdaChoiceAndRedirectsToTheRestaurant() throws Exception {
+        mockMvc.perform(get("/messenger/go/eda")
+                        .header("X-Forwarded-Host", "94-228-117-27.sslip.io")
+                        .header("X-Real-IP", "203.0.113.9")
+                        .header("User-Agent", "Mozilla"))
+                .andExpect(status().isFound())
+                .andExpect(redirectedUrl("https://eda.yandex.ru/restaurant/obedov_db29t"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+
+        verify(clickLogger).logClick(new MessengerChoiceClick(
+                new MessengerChoiceVisit("94-228-117-27.sslip.io", "203.0.113.9", "Mozilla"),
+                ChosenMessenger.YANDEX_EDA
+        ));
+        verifyNoInteractions(visitLogger);
+    }
+
+    @Test
     void itLogsMaxChoiceAndRedirectsToTheBot() throws Exception {
         mockMvc.perform(get("/messenger/go/max"))
                 .andExpect(status().isFound())
@@ -79,6 +96,9 @@ class MessengerChoiceLinkTest {
     @Test
     void itDoesNotRedirectWhenMessengerIsNotAChoice() throws Exception {
         mockMvc.perform(get("/messenger/go/obedov_bot"))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/messenger/go/eda.yandex.ru"))
                 .andExpect(status().isNotFound());
 
         verifyNoInteractions(clickLogger);

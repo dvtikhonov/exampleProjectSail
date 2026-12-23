@@ -11,13 +11,14 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import ru.sail.messenger.http.RestClientMessengerChoiceClickLogger;
 import ru.sail.messenger.http.RestClientMessengerChoiceVisitLogger;
 import ru.sail.messenger.link.MessengerBotLinks;
+import ru.sail.messenger.link.MessengerChoiceDestinations;
 import ru.sail.messenger.port.MessengerChoiceClickLogger;
 import ru.sail.messenger.port.MessengerChoiceVisitLogger;
 import ru.sail.messenger.web.ClasspathMessengerChoicePage;
 import ru.sail.messenger.web.MessengerChoiceVisitResolver;
 
 /**
- * Связывает порты визита и клика с RestClient, отдаёт каталог адресов ботов
+ * Связывает порты визита и клика с RestClient, отдаёт каталог адресов перехода
  * и ассеты страницы без участия контроллера страницы.
  */
 @Configuration
@@ -39,6 +40,11 @@ public class MessengerChoiceConfiguration {
     @Bean
     MessengerBotLinks messengerBotLinks() {
         return new MessengerBotLinks();
+    }
+
+    @Bean
+    MessengerChoiceDestinations messengerChoiceDestinations(MessengerBotLinks botLinks) {
+        return new MessengerChoiceDestinations(botLinks);
     }
 
     @Bean

@@ -10,8 +10,9 @@ import ru.sail.messenger.port.MessengerChoiceVisit;
 
 /**
  * HTTP-адаптер порта клика.
- * Тело: {@code host}, {@code ip}, {@code user_agent}, {@code messenger} ({@code telegram} или {@code max}).
- * URL бота в тело не входит.
+ * Тело: {@code host}, {@code ip}, {@code user_agent}, {@code messenger}
+ * ({@code telegram}, {@code max} или {@code eda.yandex.ru}).
+ * URL бота и ресторана в тело не входит.
  */
 public final class RestClientMessengerChoiceClickLogger implements MessengerChoiceClickLogger {
 

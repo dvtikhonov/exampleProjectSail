@@ -100,6 +100,31 @@ class MaxMiniAppAccessLoggerTest extends TestCase
         $this->assertStringNotContainsString('_bot', (string) json_encode($log->context));
     }
 
+    /** logMessengerChoiceClick пишет метку Яндекс Еды и не пишет URL ресторана. */
+    public function test_log_messenger_choice_click_writes_yandex_eda_label(): void
+    {
+        $captured = [];
+
+        Log::channel('max_log')->listen(function (MessageLogged $event) use (&$captured): void {
+            $captured[] = $event;
+        });
+
+        $context = new MaxMiniAppAccessContextDto(
+            host: '127.0.0.1',
+            isTunnel: false,
+            ip: '203.0.113.8',
+            userAgent: 'Mozilla/5.0',
+        );
+
+        $this->app->make(MaxMiniAppAccessLoggerInterface::class)
+            ->logMessengerChoiceClick($context, MessengerChoice::YandexEda);
+
+        $log = MessMaxLogTestHelper::assertSingleMessage($captured, 'Messenger choice link clicked');
+        $this->assertSame('eda.yandex.ru', $log->context['messenger']);
+        $this->assertArrayNotHasKey('url', $log->context);
+        $this->assertStringNotContainsString('obedov_db29t', (string) json_encode($log->context));
+    }
+
     /** logAuthRequest пишет статус без initData. */
     public function test_log_auth_request_writes_status_without_init_data(): void
     {
