@@ -184,6 +184,29 @@ class InternalMessengerChoiceLogTest extends TestCase
         $this->assertChoiceNotLogged();
     }
 
+    /** Клик Яндекс Еды пишет messenger=eda.yandex.ru и не пишет URL ресторана. */
+    public function test_logs_yandex_eda_when_messenger_is_eda_yandex_ru(): void
+    {
+        $response = $this->postClick([
+            'host' => 'exampleprojectsail.fxtun.dev',
+            'ip' => '203.0.113.8',
+            'user_agent' => 'Mozilla/5.0',
+            'messenger' => 'eda.yandex.ru',
+            'url' => 'https://eda.yandex.ru/restaurant/obedov_db29t',
+        ]);
+
+        $response->assertNoContent();
+
+        $log = MessMaxLogTestHelper::assertSingleMessage($this->capturedLogs, 'Messenger choice link clicked');
+        $this->assertSame('eda.yandex.ru', $log->context['messenger']);
+        $this->assertSame('exampleprojectsail.fxtun.dev', $log->context['host']);
+        $this->assertTrue($log->context['is_tunnel']);
+        $this->assertSame('203.0.113.8', $log->context['ip']);
+        $this->assertArrayNotHasKey('url', $log->context);
+        $this->assertStringNotContainsString('obedov_db29t', (string) json_encode($log->context));
+        $this->assertChoiceNotLogged();
+    }
+
     /** Клик MAX пишет messenger=max. */
     public function test_logs_max_when_messenger_is_max(): void
     {
@@ -200,6 +223,22 @@ class InternalMessengerChoiceLogTest extends TestCase
         $this->assertSame('max', $log->context['messenger']);
         $this->assertFalse($log->context['is_tunnel']);
         $this->assertStringNotContainsString('id421816864057_bot', (string) json_encode($log->context));
+    }
+
+    /** Короткий код пути eda не принимается вместо метки eda.yandex.ru. */
+    public function test_does_not_log_when_messenger_is_eda_path(): void
+    {
+        $response = $this->postClick([
+            'host' => '127.0.0.1',
+            'ip' => '203.0.113.8',
+            'user_agent' => 'Mozilla/5.0',
+            'messenger' => 'eda',
+        ]);
+
+        $response->assertUnprocessable();
+        $response->assertJsonValidationErrors(['messenger']);
+        $this->assertClickNotLogged();
+        $this->assertChoiceNotLogged();
     }
 
     /** Ник бота не принимается вместо кода мессенджера и не пишется в max_log. */

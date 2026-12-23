@@ -9,7 +9,7 @@ public interface MessengerChoiceClickLogger {
     /**
      * Сообщает, что открыли переход {@code /messenger/go/{messenger}}.
      *
-     * @param click снимок запроса и выбранный мессенджер, без URL бота
+     * @param click снимок запроса и выбранный переход, без URL назначения
      */
     void logClick(MessengerChoiceClick click);
 }

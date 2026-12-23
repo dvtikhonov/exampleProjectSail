@@ -28,6 +28,7 @@ public final class MessengerBotLinks {
         return switch (messenger) {
             case TELEGRAM -> TELEGRAM;
             case MAX -> MAX;
+            case YANDEX_EDA -> throw new IllegalArgumentException("messenger");
         };
     }
 }

@@ -2,8 +2,6 @@
 import backgroundUrl from './assets/cafe-obed.png';
 import { reachMessengerGoal } from './metrika';
 
-const yandexEdaUrl = 'https://eda.yandex.ru/restaurant/obedov_db29t';
-
 const tomorrowFacts = [
     {
         title: 'Куда',
@@ -39,10 +37,8 @@ const tomorrowFacts = [
               Сейчас можно заказать в Яндекс Еде: приготовят и привезёт курьер.
             </p>
             <a
-              :href="yandexEdaUrl"
+              href="/messenger/go/eda"
               class="mt-3 flex h-14 w-full items-center justify-center rounded-2xl bg-[#FC3F1D] px-4 text-base font-bold text-white shadow-lg shadow-red-500/25 transition hover:bg-[#e43718] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FC3F1D]"
-              target="_blank"
-              rel="noopener noreferrer"
               @click="reachMessengerGoal('eda')"
             >
               Заказать в Яндекс Еде

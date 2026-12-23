@@ -3,18 +3,29 @@ package ru.sail.messenger.port;
 import java.util.Optional;
 
 /**
- * Какой мессенджер выбрали на странице.
- * Код уходит в лог. Адрес бота здесь не хранится.
+ * Какой переход выбрали на странице.
+ * {@code path} стоит в {@code /messenger/go/{path}}, {@code code} уходит в лог.
+ * Адрес бота и ресторана здесь не хранится.
  */
 public enum ChosenMessenger {
 
-    TELEGRAM("telegram"),
-    MAX("max");
+    TELEGRAM("telegram", "telegram"),
+    MAX("max", "max"),
+    YANDEX_EDA("eda", "eda.yandex.ru");
 
+    private final String path;
     private final String code;
 
-    ChosenMessenger(String code) {
+    ChosenMessenger(String path, String code) {
+        this.path = path;
         this.code = code;
+    }
+
+    /**
+     * Сегмент {@code /messenger/go/{path}}.
+     */
+    public String path() {
+        return path;
     }
 
     /**
@@ -25,14 +36,14 @@ public enum ChosenMessenger {
     }
 
     /**
-     * @param code {@code telegram} или {@code max}; ник бота и URL не подходят
+     * @param path {@code telegram}, {@code max} или {@code eda}; ник бота, хост и URL не подходят
      */
-    public static Optional<ChosenMessenger> fromCode(String code) {
-        if (code == null || code.isEmpty()) {
+    public static Optional<ChosenMessenger> fromCode(String path) {
+        if (path == null || path.isEmpty()) {
             return Optional.empty();
         }
         for (ChosenMessenger messenger : values()) {
-            if (messenger.code.equals(code)) {
+            if (messenger.path.equals(path)) {
                 return Optional.of(messenger);
             }
         }
