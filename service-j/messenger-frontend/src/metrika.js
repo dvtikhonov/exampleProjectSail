@@ -3,6 +3,7 @@ export const METRIKA_COUNTER_ID = 114362777;
 export const MESSENGER_GOALS = {
     telegram: 'telegram_click',
     max: 'max_click',
+    eda: 'eda_click',
 };
 
 export function reachMessengerGoal(messenger) {
