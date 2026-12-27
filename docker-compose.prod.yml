@@ -304,6 +304,24 @@ services:
     restart: unless-stopped
     mem_limit: 256m
 
+  # Образ уже содержит vendor и spa-build. Не монтируем пустые host-каталоги поверх них.
+  # storage нужен с хоста: корневой .dockerignore не кладёт storage/demo в образ.
+  service-k:
+    ports: !override
+      - "127.0.0.1:${SERVICE_K_PORT:-8091}:8000"
+    environment:
+      - APP_ENV=production
+      - APP_DEBUG=false
+      - CACHE_STORE=file
+      - SESSION_DRIVER=file
+      - QUEUE_CONNECTION=sync
+      - DB_CONNECTION=sqlite
+    volumes: !override
+      - ./service-k/.env:/var/www/html/.env:ro
+      - ./service-k/storage:/var/www/html/storage
+    restart: unless-stopped
+    mem_limit: 384m
+
   yandex-parser:
     restart: unless-stopped
     mem_limit: 1536m

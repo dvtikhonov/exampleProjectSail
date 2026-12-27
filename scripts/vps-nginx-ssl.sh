@@ -20,6 +20,10 @@ URLSHORT_SUBDOMAIN="${URLSHORT_SUBDOMAIN:-urlshort}"
 URLSHORT_DOMAIN="${URLSHORT_DOMAIN:-}"
 LISTTODO_SUBDOMAIN="${LISTTODO_SUBDOMAIN:-listtodo}"
 LISTTODO_DOMAIN="${LISTTODO_DOMAIN:-}"
+BUYERS_CABINET_SUBDOMAIN="${BUYERS_CABINET_SUBDOMAIN:-buyers-cabinet}"
+BUYERS_CABINET_DOMAIN="${BUYERS_CABINET_DOMAIN:-}"
+PMA_SUBDOMAIN="${PMA_SUBDOMAIN:-pma}"
+PMA_DOMAIN="${PMA_DOMAIN:-}"
 CERTBOT_EMAIL="${CERTBOT_EMAIL:-}"
 GATEWAY_HTTP_PORT="${GATEWAY_HTTP_PORT:-8080}"
 NGINX_SITE_NAME="${NGINX_SITE_NAME:-exampleprojectsail}"
@@ -39,7 +43,7 @@ usage() {
   nginx-config  — вывести конфиг для /etc/nginx/sites-available/
   apply-nginx   — записать конфиг и reload nginx (нужен sudo)
   issue-cert    — certbot certonly --standalone (освобождает 80/443)
-  issue-cert-maps — расширить существующий сертификат для субдоменов yandexmaps.*, urlshort.* и listtodo.*
+  issue-cert-maps — расширить существующий сертификат для субдоменов yandexmaps.*, urlshort.*, listtodo.* и buyers-cabinet.*
   all           — install → issue-cert → apply-nginx → check
 
 Переменные:
@@ -50,6 +54,10 @@ usage() {
   URLSHORT_DOMAIN     полный субдомен (по умолчанию: \${URLSHORT_SUBDOMAIN}.\${VPS_DOMAIN})
   LISTTODO_SUBDOMAIN    префикс субдомена service-g (по умолчанию: listtodo)
   LISTTODO_DOMAIN     полный субдомен (по умолчанию: \${LISTTODO_SUBDOMAIN}.\${VPS_DOMAIN})
+  BUYERS_CABINET_SUBDOMAIN  префикс субдомена service-k (по умолчанию: buyers-cabinet)
+  BUYERS_CABINET_DOMAIN     полный субдомен (по умолчанию: \${BUYERS_CABINET_SUBDOMAIN}.\${VPS_DOMAIN})
+  PMA_SUBDOMAIN       префикс субдомена phpMyAdmin (по умолчанию: pma)
+  PMA_DOMAIN          полный субдомен phpMyAdmin (по умолчанию: \${PMA_SUBDOMAIN}.\${VPS_DOMAIN})
   CERTBOT_EMAIL       email для Let's Encrypt (обязательно для issue-cert/all)
   GATEWAY_HTTP_PORT   upstream Docker gateway (по умолчанию: 8080)
   NGINX_SITE_NAME     имя файла в sites-available (по умолчанию: exampleprojectsail)
@@ -59,6 +67,7 @@ usage() {
   \${YANDEXMAPS_SUBDOMAIN}.\${VPS_DOMAIN} → IP VPS (тот же, что и у \${VPS_DOMAIN})
   \${URLSHORT_SUBDOMAIN}.\${VPS_DOMAIN} → IP VPS (тот же, что и у \${VPS_DOMAIN})
   \${LISTTODO_SUBDOMAIN}.\${VPS_DOMAIN} → IP VPS (тот же, что и у \${VPS_DOMAIN})
+  \${BUYERS_CABINET_SUBDOMAIN}.\${VPS_DOMAIN} → IP VPS (тот же, что и у \${VPS_DOMAIN})
 
 Пример:
   cd ~/apps/exampleProjectSail
@@ -126,6 +135,8 @@ ensure_domain() {
     resolve_yandexmaps_domain
     resolve_urlshort_domain
     resolve_listtodo_domain
+    resolve_buyers_cabinet_domain
+    resolve_pma_domain
 }
 
 resolve_yandexmaps_domain() {
@@ -143,6 +154,18 @@ resolve_urlshort_domain() {
 resolve_listtodo_domain() {
     if [[ -z "${LISTTODO_DOMAIN}" ]]; then
         LISTTODO_DOMAIN="${LISTTODO_SUBDOMAIN}.${VPS_DOMAIN}"
+    fi
+}
+
+resolve_buyers_cabinet_domain() {
+    if [[ -z "${BUYERS_CABINET_DOMAIN}" ]]; then
+        BUYERS_CABINET_DOMAIN="${BUYERS_CABINET_SUBDOMAIN}.${VPS_DOMAIN}"
+    fi
+}
+
+resolve_pma_domain() {
+    if [[ -z "${PMA_DOMAIN}" ]]; then
+        PMA_DOMAIN="${PMA_SUBDOMAIN}.${VPS_DOMAIN}"
     fi
 }
 
@@ -173,14 +196,15 @@ print_nginx_config() {
     resolve_yandexmaps_domain
     resolve_urlshort_domain
     resolve_listtodo_domain
+    resolve_buyers_cabinet_domain
     cat <<EOF
 # ${NGINX_AVAILABLE}
 # Host nginx: TLS + proxy → Docker gateway
-# Основной домен → main-app; ${YANDEXMAPS_DOMAIN} → service-d; ${URLSHORT_DOMAIN} → service-f; ${LISTTODO_DOMAIN} → service-g (Host-based routing в nginx-gateway)
+# Основной домен → main-app; ${YANDEXMAPS_DOMAIN} → service-d; ${URLSHORT_DOMAIN} → service-f; ${LISTTODO_DOMAIN} → service-g; ${BUYERS_CABINET_DOMAIN} → service-k (Host-based routing в nginx-gateway)
 
 server {
     listen 80;
-    server_name ${VPS_DOMAIN} ${YANDEXMAPS_DOMAIN} ${URLSHORT_DOMAIN} ${LISTTODO_DOMAIN};
+    server_name ${VPS_DOMAIN} ${YANDEXMAPS_DOMAIN} ${URLSHORT_DOMAIN} ${LISTTODO_DOMAIN} ${BUYERS_CABINET_DOMAIN};
 
     location /.well-known/acme-challenge/ {
         root /var/www/certbot;
@@ -193,7 +217,7 @@ server {
 
 server {
     listen 443 ssl http2;
-    server_name ${VPS_DOMAIN} ${YANDEXMAPS_DOMAIN} ${URLSHORT_DOMAIN} ${LISTTODO_DOMAIN};
+    server_name ${VPS_DOMAIN} ${YANDEXMAPS_DOMAIN} ${URLSHORT_DOMAIN} ${LISTTODO_DOMAIN} ${BUYERS_CABINET_DOMAIN};
 
     ssl_certificate     /etc/letsencrypt/live/${VPS_DOMAIN}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/${VPS_DOMAIN}/privkey.pem;
@@ -267,6 +291,7 @@ cmd_check() {
         resolve_yandexmaps_domain 2>/dev/null || true
         resolve_urlshort_domain 2>/dev/null || true
         resolve_listtodo_domain 2>/dev/null || true
+        resolve_buyers_cabinet_domain 2>/dev/null || true
 
         echo
         echo "=== Субдомен service-d (${YANDEXMAPS_DOMAIN:-—}) ==="
@@ -289,6 +314,14 @@ cmd_check() {
         if [[ -n "${LISTTODO_DOMAIN:-}" ]]; then
             echo "DNS: A-запись ${LISTTODO_DOMAIN} → IP VPS (тот же, что ${VPS_DOMAIN})"
             curl -s -o /dev/null -w "HTTPS ${LISTTODO_DOMAIN} → %{http_code}\n" --connect-timeout 2 "https://${LISTTODO_DOMAIN}/" 2>/dev/null \
+                || echo "HTTPS субдомена недоступен (DNS / cert / nginx-gateway Host routing)"
+        fi
+
+        echo
+        echo "=== Субдомен service-k (${BUYERS_CABINET_DOMAIN:-—}) ==="
+        if [[ -n "${BUYERS_CABINET_DOMAIN:-}" ]]; then
+            echo "DNS: A-запись ${BUYERS_CABINET_DOMAIN} → IP VPS (тот же, что ${VPS_DOMAIN})"
+            curl -s -o /dev/null -w "HTTPS ${BUYERS_CABINET_DOMAIN} → %{http_code}\n" --connect-timeout 2 "https://${BUYERS_CABINET_DOMAIN}/" 2>/dev/null \
                 || echo "HTTPS субдомена недоступен (DNS / cert / nginx-gateway Host routing)"
         fi
 
@@ -376,9 +409,9 @@ run_certbot_standalone() {
     local expand_flag=()
     if cert_exists; then
         expand_flag=(--expand)
-        echo "Расширение существующего сертификата для ${YANDEXMAPS_DOMAIN}, ${URLSHORT_DOMAIN} и ${LISTTODO_DOMAIN}..."
+        echo "Расширение существующего сертификата для ${YANDEXMAPS_DOMAIN}, ${URLSHORT_DOMAIN}, ${LISTTODO_DOMAIN}, ${BUYERS_CABINET_DOMAIN} и ${PMA_DOMAIN}..."
     else
-        echo "Получение сертификата (standalone) для ${VPS_DOMAIN}, ${YANDEXMAPS_DOMAIN}, ${URLSHORT_DOMAIN} и ${LISTTODO_DOMAIN}..."
+        echo "Получение сертификата (standalone) для ${VPS_DOMAIN}, ${YANDEXMAPS_DOMAIN}, ${URLSHORT_DOMAIN}, ${LISTTODO_DOMAIN}, ${BUYERS_CABINET_DOMAIN} и ${PMA_DOMAIN}..."
     fi
 
     run_root certbot certonly --standalone \
@@ -387,6 +420,8 @@ run_certbot_standalone() {
         -d "${YANDEXMAPS_DOMAIN}" \
         -d "${URLSHORT_DOMAIN}" \
         -d "${LISTTODO_DOMAIN}" \
+        -d "${BUYERS_CABINET_DOMAIN}" \
+        -d "${PMA_DOMAIN}" \
         --non-interactive \
         --agree-tos \
         -m "${CERTBOT_EMAIL}"
@@ -398,6 +433,8 @@ cmd_issue_cert() {
     resolve_yandexmaps_domain
     resolve_urlshort_domain
     resolve_listtodo_domain
+    resolve_buyers_cabinet_domain
+    resolve_pma_domain
     require_email
 
     stop_docker_public_ports
@@ -407,6 +444,8 @@ cmd_issue_cert() {
     echo "  ${YANDEXMAPS_DOMAIN}"
     echo "  ${URLSHORT_DOMAIN}"
     echo "  ${LISTTODO_DOMAIN}"
+    echo "  ${BUYERS_CABINET_DOMAIN}"
+    echo "  ${PMA_DOMAIN}"
 
     if cert_exists; then
         echo "Сертификат для ${VPS_DOMAIN} уже существует."
@@ -425,6 +464,8 @@ cmd_issue_cert_maps() {
     resolve_yandexmaps_domain
     resolve_urlshort_domain
     resolve_listtodo_domain
+    resolve_buyers_cabinet_domain
+    resolve_pma_domain
     require_email
 
     if ! cert_exists; then
@@ -434,7 +475,7 @@ cmd_issue_cert_maps() {
 
     stop_docker_public_ports
 
-    echo "DNS: A-записи ${YANDEXMAPS_DOMAIN}, ${URLSHORT_DOMAIN} и ${LISTTODO_DOMAIN} → IP VPS"
+    echo "DNS: A-записи ${YANDEXMAPS_DOMAIN}, ${URLSHORT_DOMAIN}, ${LISTTODO_DOMAIN} и ${BUYERS_CABINET_DOMAIN} → IP VPS"
     run_certbot_standalone
 
     start_docker_prod
@@ -479,12 +520,14 @@ cmd_apply_nginx() {
     resolve_yandexmaps_domain
     resolve_urlshort_domain
     resolve_listtodo_domain
+    resolve_buyers_cabinet_domain
 
     echo "Nginx настроен:"
     echo "  https://${VPS_DOMAIN} → 127.0.0.1:${GATEWAY_HTTP_PORT} (main-app)"
     echo "  https://${YANDEXMAPS_DOMAIN} → 127.0.0.1:${GATEWAY_HTTP_PORT} (service-d, Host routing в gateway)"
     echo "  https://${URLSHORT_DOMAIN} → 127.0.0.1:${GATEWAY_HTTP_PORT} (service-f, Host routing в gateway)"
     echo "  https://${LISTTODO_DOMAIN} → 127.0.0.1:${GATEWAY_HTTP_PORT} (service-g, Host routing в gateway)"
+    echo "  https://${BUYERS_CABINET_DOMAIN} → 127.0.0.1:${GATEWAY_HTTP_PORT} (service-k, Host routing в gateway)"
     echo
     echo "Обновите main-app/.env:"
     echo "  APP_URL=https://${VPS_DOMAIN}"
@@ -502,6 +545,11 @@ cmd_apply_nginx() {
     echo "  FRONTEND_URL=https://${LISTTODO_DOMAIN}"
     echo "  SANCTUM_STATEFUL_DOMAINS=${LISTTODO_DOMAIN},__SANCTUM_CURRENT_REQUEST_HOST__"
     echo "  CORS_ALLOWED_ORIGINS=https://${LISTTODO_DOMAIN}"
+    echo
+    echo "Обновите service-k/.env (production):"
+    echo "  APP_URL=https://${BUYERS_CABINET_DOMAIN}"
+    echo "  APP_ENV=production"
+    echo "  APP_DEBUG=false"
 }
 
 cmd_repair() {

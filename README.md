@@ -19,7 +19,7 @@
 | `service-f` | Laravel 13 + Filament 3: URL shortener на субдомене `urlshort.*`, админка `/admin`, публичный редирект `GET /{code}` — см. [service-f/README.md](service-f/README.md) |
 | `service-g` | Laravel 13 API + Nuxt 3: каркас To-Do List на `listtodo.localhost`, Sanctum, фронтенд в `nuxt-app/` — см. [service-g/README.md](service-g/README.md) |
 | `service-i` | Vue 3 SPA (MStroy Frontend): TreeStore + AgGrid Enterprise tree, Docker nginx на `:8089` / `mstroy.localhost` — см. [service-i/README.md](service-i/README.md) |
-| `service-k` | Laravel 13 + Vue 3 SPA: кабинет покупателя на `cabinet.*` — заявка, статусы, позиции и учебный счёт, без входа — см. [service-k/README.md](service-k/README.md) |
+| `service-k` | Laravel 13 + Vue 3 SPA: кабинет покупателя на `cabinet.*` / `buyers-cabinet.*` — заявка, статусы, позиции и учебный счёт, без входа — см. [service-k/README.md](service-k/README.md) |
 | `reverb` | WebSocket-сервер Laravel Reverb (образ `main-app`), порт `8090` |
 | `shared/sales-outlets-domain` | Локальный Composer-пакет с общей доменной частью торговых точек |
 | `shared/max-messenger` | Локальный Composer-пакет `example/max-messenger`: HTTP-клиент MAX Bot API (`service-b`, `service-c`) |
@@ -235,7 +235,7 @@ docker compose up -d main-app
 | `service-f` через gateway (субдомен) | `http://urlshort.localhost:8080` (Host-based routing в gateway) |
 | `service-g` через gateway (субдомен) | `http://listtodo.localhost:8080` (Nuxt UI + `/api` → Laravel) |
 | `service-i` через gateway (субдомен) | `http://mstroy.localhost:8080` (MStroy Frontend SPA) |
-| `service-k` через gateway (субдомен) | `http://cabinet.localhost:8080` (кабинет покупателя, без входа; при необходимости запись в `/etc/hosts`) |
+| `service-k` через gateway (субдомен) | `http://cabinet.localhost:8080` (кабинет покупателя, без входа; при необходимости запись в `/etc/hosts`). Production: `https://buyers-cabinet.94-228-117-27.sslip.io/` |
 | Laravel Reverb (WebSocket) | `ws://localhost:8090` (порт `REVERB_EXTERNAL_PORT`) |
 | Vite dev server | `http://localhost:5173` (`main-app`), `5174` (`service-c`), `5175` (`service-d`), `5176` (`service-k`) |
 | MailHog | `http://localhost:8025` |
@@ -654,7 +654,7 @@ Workflow `.github/workflows/deploy.yml` — ручной запуск `workflow_
 1. **`deploy-via-ssh`** (окружение GitHub `production`) — `git checkout`, `docker compose build`, `docker compose up -d --remove-orphans` с overlay `docker-compose.prod.yml`. При ошибке выполняется откат к предыдущему коммиту.
 2. **`run-migrations`** (окружение `production-migrations`, только если `run_migrations=true`) — миграции во всех сервисах (`main-app`, `service-a`, `service-b`, `service-c`, `service-d`, `service-f`, `service-g`) через SSH. Для `service-f` и `service-g` применяются миграции к отдельным БД `service_f_db` и `service_g_db`.
 
-На VPS порты **80/443** занимает системный nginx (Let's Encrypt). Docker gateway слушает только `127.0.0.1:8080`. Первичная настройка SSL: `scripts/vps-nginx-ssl.sh` — сертификат на основной домен и субдомены `yandexmaps.*` (service-d), `urlshort.*` (service-f) и `listtodo.*` (service-g); см. [service-d/README.md](service-d/README.md), [service-f/README.md](service-f/README.md) и [service-g/README.md](service-g/README.md). Overlay: `docker-compose.prod.yml`.
+На VPS порты **80/443** занимает системный nginx (Let's Encrypt). Docker gateway слушает только `127.0.0.1:8080`. Первичная настройка SSL: `scripts/vps-nginx-ssl.sh` — сертификат на основной домен и субдомены `yandexmaps.*` (service-d), `urlshort.*` (service-f), `listtodo.*` (service-g) и `buyers-cabinet.*` (service-k); см. [service-d/README.md](service-d/README.md), [service-f/README.md](service-f/README.md), [service-g/README.md](service-g/README.md) и [service-k/README.md](service-k/README.md). Overlay: `docker-compose.prod.yml`.
 
 **Production-домен VPS:** `94-228-117-27.sslip.io` (sslip.io — отдельная A-запись не нужна, домен привязан к IP `94.228.117.27`).
 
@@ -667,6 +667,7 @@ Workflow `.github/workflows/deploy.yml` — ручной запуск `workflow_
 | `service-d` | `https://yandexmaps.94-228-117-27.sslip.io/` |
 | `service-f` | `https://urlshort.94-228-117-27.sslip.io/` |
 | `service-g` | `https://listtodo.94-228-117-27.sslip.io/` |
+| `service-k` | `https://buyers-cabinet.94-228-117-27.sslip.io/` |
 | phpMyAdmin (только после настройки) | `https://pma.94-228-117-27.sslip.io/` |
 
 В `.env` на VPS: `main-app` → `APP_URL=https://94-228-117-27.sslip.io`; `REVERB_ALLOWED_ORIGINS=https://94-228-117-27.sslip.io`; корневой `.env` → `VPS_DOMAIN=94-228-117-27.sslip.io` (для `VITE_REVERB_*` в `docker-compose.prod.yml`). Live-stats service-b: браузер подключается к `wss://$VPS_DOMAIN/app/...` через host nginx → gateway → контейнер `reverb` (порт `8090` снаружи не публикуется). После смены `VITE_REVERB_*` — `docker compose exec -T main-app npm run build`.
@@ -878,7 +879,7 @@ TEST_DB_PASSWORD=<your-local-password> \
 - `service-f` — URL shortener на субдомене `urlshort.*`, Filament `/admin`; БД `service_f_db`; см. [service-f/README.md](service-f/README.md).
 - `service-g` — To-Do List (каркас): Laravel API + Nuxt 3 на `listtodo.localhost`, Sanctum; БД `service_g_db`; см. [service-g/README.md](service-g/README.md).
 - `service-i` — MStroy Frontend: Vue 3 + TreeStore + AgGrid на `:8089` / `mstroy.localhost`; runtime nginx без Node; см. [service-i/README.md](service-i/README.md).
-- `service-k` — кабинет покупателя: Vue 3 SPA на `:8091` / `cabinet.*`, учебная заявка из JSON, скачивание PDF-счёта, без входа и без очереди; см. [service-k/README.md](service-k/README.md).
+- `service-k` — кабинет покупателя: Vue 3 SPA на `:8091` / `cabinet.*` / `buyers-cabinet.*`, учебная заявка из JSON, скачивание PDF-счёта, без входа и без очереди; см. [service-k/README.md](service-k/README.md).
 - `reverb` — отдельный контейнер на базе образа `main-app`, порт `8090`; для браузера в `.env` указывайте `VITE_REVERB_HOST=localhost`, внутри сети Docker — `REVERB_HOST=reverb`.
 - `nginx-gateway/auth.lua` не используется: `access_by_lua_file` в `nginx.conf` закомментирован.
 - `PASSPORT_CLIENT_SECRET` в gateway нужен только при схеме OAuth client credentials на стороне gateway; для текущего `auth_request` secret не обязателен при первом запуске.

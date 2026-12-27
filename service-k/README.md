@@ -6,6 +6,8 @@
 
 Порт по умолчанию: **8091** (`SERVICE_K_PORT`). Vite dev: **5176** (`SERVICE_K_VITE_PORT`).
 
+Публичный кабинет: [https://buyers-cabinet.94-228-117-27.sslip.io/](https://buyers-cabinet.94-228-117-27.sslip.io/). Вход не нужен.
+
 | Документ | Назначение |
 |---|---|
 | [корневой README](../README.md) | Docker, gateway, общая инфраструктура |
@@ -112,7 +114,7 @@
 Основное учебное состояние (как в `order.json`, пресет `partial-unpaid`):
 
 - заявка **№853933**, оплата `unpaid`, валюта RUB;
-- подобрано **9 из 10** позиций, итог оценённых: **131 786,00 ₽** (`totalKopecks`: 13178600);
+- подобрано **9 из 10** позиций, итог оценённых: **131 786,00 ₽**. В `order.json` это поле `totalKopecks` (`13178600`). В JSON API то же число приходит как `data.totals.matchedTotalKopecks`, на экране — `data.totals.matchedTotalFormatted`;
 - плательщик: ООО Учебный покупатель, ИНН 0000000000, КПП 000000000, «Учебный адрес, дом 0», `buyer@example.com` — вымышленные реквизиты;
 - счёт **DEMO-853933**, файл `invoice-demo.pdf`; в PDF входят только 9 подобранных позиций;
 - позиция 10: «Тройник DN160/110 45°», 4 шт., статус `pending`, без цены.
@@ -192,7 +194,7 @@
 
 | Метод | Путь | Описание |
 |---|---|---|
-| `GET` | `/up` | Health check Laravel: `{"status":"up"}` |
+| `GET` | `/up` | Health check Laravel. С `Accept: application/json` — `{"status":"up"}`. Без этого заголовка — HTML-страница «Application up», заголовок вкладки `service-k` |
 | `GET` | `/api/health` | Health JSON сервиса: `{"status":"ok","service":"service-k"}` |
 | `GET` | `/api/requests/current?demo=` | Снимок заявки: статусы, следующий шаг, шкала, реквизиты, позиции, итог, мета счёта, список пресетов |
 | `GET` | `/api/requests/current/lines?demo=` | Позиции предложения и итог |
@@ -354,10 +356,10 @@ Health: [http://localhost:8091/up](http://localhost:8091/up)
 Нужна запись в `/etc/hosts` (Linux/WSL), если имя не резолвится само:
 
 ```text
-127.0.0.1 cabinet.localhost
+127.0.0.1 cabinet.localhost buyers-cabinet.localhost
 ```
 
-Gateway маршрутизирует `cabinet.localhost` и `cabinet.*` в `service-k` без `auth_request`. Демо открывается без входа.
+Gateway маршрутизирует `cabinet.localhost`, `cabinet.*`, `buyers-cabinet.localhost` и `buyers-cabinet.*` в `service-k` без `auth_request`. Демо открывается без входа. На VPS публичное имя — `buyers-cabinet.94-228-117-27.sslip.io`.
 
 Vite (внутри контейнера `service-k`):
 
@@ -416,60 +418,67 @@ docker compose exec -T service-k ./vendor/bin/pint --test
 - каркаса Laravel + Vue;
 - модулей `Shared`, `BuyerRequest`, `Offer`, `Invoice`;
 - экрана заявки, статусов, позиций и скачивания счёта;
-- Docker, gateway `cabinet.*` и этого README, включая обоснование стека, описание бэкенда и шаги публикации.
+- Docker, gateway `cabinet.*` и `buyers-cabinet.*`, публикацию на `https://buyers-cabinet.94-228-117-27.sslip.io/` и этот README.
 
 Учебные суммы, статусы и состав заявки сверялись с `order.json`, живым API и экраном кабинета. Решения по статусам глазами покупателя, переходам и демо-пресетам зафиксированы в этом файле.
 
-## Шаги публикации
+## Публикация на VPS
 
-Публикация — отдельный шаг после локальной проверки. Для демо достаточно одного контейнера `service-k`: Laravel отдаёт SPA, JSON API и PDF. Отдельная БД, очередь и gateway монорепозитория не нужны. Площадка может быть любой, где запускается Docker-контейнер или PHP 8.4 с уже собранным фронтендом.
+Кабинет уже открыт без входа: [https://buyers-cabinet.94-228-117-27.sslip.io/](https://buyers-cabinet.94-228-117-27.sslip.io/).
 
-1. Локально проверить:
-   - суммы позиций и итог **131 786,00 ₽** совпадают с `order.json` и PDF;
-   - позиция 10 не выглядит бесплатной и не входит в итог;
-   - на частичном предложении кнопка «Скачать счёт» неактивна, на готовом предложении скачивает `invoice-demo.pdf`, итог **139 286,00 ₽**;
-   - переключатель меняет статусы обработки и оплаты независимо;
-   - страница читается на desktop и на узком экране;
-   - `GET /up` и `GET /api/health` отвечают успешно.
-2. Собрать образ из корня монорепозитория. Контекст сборки — корень репозитория, потому что `Dockerfile` копирует каталог `service-k/`. В образ уже входят `composer install` и `npm run build`.
+MySQL, очередь и отдельная БД сервису не нужны. На этом VPS страница идёт через общий gateway монорепозитория, а не через отдельный публичный порт контейнера.
 
-```bash
-docker build -f service-k/Dockerfile -t service-k .
+Цепочка запроса:
+
+1. Браузер открывает `https://buyers-cabinet.94-228-117-27.sslip.io/`.
+2. Для sslip.io отдельная A-запись не нужна: имя резолвится на тот же IP, что и `94-228-117-27.sslip.io`.
+3. Host nginx принимает HTTPS. Сертификат Let's Encrypt включает `buyers-cabinet.94-228-117-27.sslip.io` вместе с основным доменом, `yandexmaps.*`, `urlshort.*`, `listtodo.*` и `pma.*`. HTTP отвечает `301` на HTTPS.
+4. Nginx проксирует этот Host на Docker gateway `127.0.0.1:8080` и передаёт `Host`, `X-Forwarded-For`, `X-Forwarded-Proto`.
+5. Gateway по `buyers-cabinet.*` отправляет запрос в `service-k:8000` без `auth_request`.
+6. Laravel отдаёт SPA, JSON и PDF. `AppServiceProvider` включает схему `https`, потому что `APP_URL` начинается с `https://`.
+
+`service-k/.env` на VPS — обычный файл, не каталог. Его нужно создать до `docker compose up`, иначе Docker смонтирует пустой каталог вместо файла.
+
+```env
+APP_ENV=production
+APP_DEBUG=false
+APP_URL=https://buyers-cabinet.94-228-117-27.sslip.io
 ```
 
-3. Подготовить `.env` для публичного запуска: `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://<публичный-хост>`, свой `APP_KEY`. Ключ можно получить так:
+Свой `APP_KEY` берётся так:
 
 ```bash
-docker run --rm service-k php artisan key:generate --show
+docker run --rm --entrypoint php exampleprojectsail-service-k artisan key:generate --show
 ```
 
-4. Запустить контейнер. Внутри процесс слушает порт `8000`. Снаружи его публикуют напрямую или через reverse proxy.
+В `docker-compose.prod.yml` контейнер слушает только `127.0.0.1:8091`. Образ уже содержит `vendor` и `public/spa-build`. Поверх образа монтируются только `service-k/.env` и `service-k/storage`: корневой `.dockerignore` не кладёт `storage/demo` в образ, а без `order.json` и `invoice-demo.pdf` API не соберёт заявку.
 
-   Корневой `.dockerignore` исключает `**/storage`, поэтому учебные файлы в образ не копируются. Их нужно смонтировать при запуске:
+Повторный запуск из корня репозитория на VPS:
 
 ```bash
-docker run -d --name service-k \
-  --env-file service-k/.env \
-  -p 8091:8000 \
-  -v "$(pwd)/service-k/storage/demo:/var/www/html/storage/demo:ro" \
-  service-k
+export COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+docker compose build service-k
+docker compose up -d --no-deps service-k
+docker compose up -d --no-deps --force-recreate gateway
 ```
 
-   Entrypoint при старте создаёт SQLite-файл каркаса, каталоги `storage/` и собирает фронтенд, если в образе нет `public/spa-build/manifest.json`. Без тома `storage/demo` API не найдёт `order.json` и `invoice-demo.pdf`.
+Субдомен в сертификат и в `server_name` host nginx добавляет `scripts/vps-nginx-ssl.sh`. При расширении сертификата нужно сохранить уже выпущенные имена, включая `pma.94-228-117-27.sslip.io`.
 
-5. Поставить HTTPS на reverse proxy перед контейнером. Прокси передаёт `Host`, `X-Forwarded-For` и `X-Forwarded-Proto`. Laravel в `AppServiceProvider` включает HTTPS-схему, если `APP_URL` начинается с `https://` или пришёл заголовок `X-Forwarded-Proto: https`.
-6. Проверить публичный URL без входа:
-   - `/` открывает кабинет заявки №853933;
-   - `/?demo=offer-ready-unpaid` показывает кнопку «Скачать счёт»;
-   - `/api/requests/current/invoice/download?demo=offer-ready-unpaid` отдаёт `invoice-demo.pdf`;
-   - `/up` отвечает health-check.
-7. Выложить исходники вместе с `service-k/README.md` и учебными файлами `storage/demo/`.
-8. В описании демо указать, что счёт и реквизиты учебные.
+Проверка публичного URL:
+
+```bash
+curl -sS -H 'Accept: application/json' https://buyers-cabinet.94-228-117-27.sslip.io/up
+curl -sS https://buyers-cabinet.94-228-117-27.sslip.io/api/health
+curl -sS -o /tmp/invoice-demo.pdf \
+  "https://buyers-cabinet.94-228-117-27.sslip.io/api/requests/current/invoice/download?demo=offer-ready-unpaid"
+```
+
+На странице без query видна заявка №853933 и итог **131 786,00 ₽**. `/?demo=offer-ready-unpaid` включает кнопку «Скачать счёт» и показывает итог **139 286,00 ₽**. Счёт и реквизиты учебные.
 
 Проверка локально собранного контейнера до выкладки:
 
 ```bash
-curl -sS http://localhost:8091/up
+curl -sS -H 'Accept: application/json' http://localhost:8091/up
 curl -sS http://localhost:8091/api/health
 curl -sS -o /tmp/invoice-demo.pdf "http://localhost:8091/api/requests/current/invoice/download?demo=offer-ready-unpaid"
 ```
