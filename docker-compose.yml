@@ -442,6 +442,43 @@ services:
       - redis
       - yandex-parser
 
+  service-k:
+    build:
+      context: .
+      dockerfile: service-k/Dockerfile
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${SERVICE_K_PORT:-8091}:8000"
+      - "${SERVICE_K_VITE_PORT:-5176}:5176"
+    environment:
+      - APP_ENV=local
+      - CACHE_STORE=file
+      - SESSION_DRIVER=file
+      - QUEUE_CONNECTION=sync
+      - DB_CONNECTION=sqlite
+    volumes:
+      - ./service-k/app:/var/www/html/app
+      - ./service-k/routes:/var/www/html/routes
+      - ./service-k/config:/var/www/html/config
+      - ./service-k/database:/var/www/html/database
+      - ./service-k/resources:/var/www/html/resources
+      - ./service-k/tests:/var/www/html/tests
+      - ./service-k/bootstrap:/var/www/html/bootstrap
+      - ./service-k/phpunit.xml:/var/www/html/phpunit.xml:ro
+      - ./service-k/storage:/var/www/html/storage
+      - ./service-k/vendor:/var/www/html/vendor
+      - ./service-k/composer.json:/var/www/html/composer.json:ro
+      - ./service-k/composer.lock:/var/www/html/composer.lock:ro
+      - ./service-k/package.json:/var/www/html/package.json:ro
+      - ./service-k/vite.config.js:/var/www/html/vite.config.js:ro
+      - ./service-k/.npmrc:/var/www/html/.npmrc:ro
+      - ./service-k/node_modules:/var/www/html/node_modules
+      - ./service-k/.env:/var/www/html/.env
+      - ./service-k/.env.testing:/var/www/html/.env.testing:ro
+    networks:
+      - internal
+
   service-e:
     build:
       context: .
@@ -690,6 +727,7 @@ services:
       - service-g-nuxt
       - service-i
       - service-j
+      - service-k
     networks:
       - internal
 
