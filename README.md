@@ -19,6 +19,7 @@
 | `service-f` | Laravel 13 + Filament 3: URL shortener на субдомене `urlshort.*`, админка `/admin`, публичный редирект `GET /{code}` — см. [service-f/README.md](service-f/README.md) |
 | `service-g` | Laravel 13 API + Nuxt 3: каркас To-Do List на `listtodo.localhost`, Sanctum, фронтенд в `nuxt-app/` — см. [service-g/README.md](service-g/README.md) |
 | `service-i` | Vue 3 SPA (MStroy Frontend): TreeStore + AgGrid Enterprise tree, Docker nginx на `:8089` / `mstroy.localhost` — см. [service-i/README.md](service-i/README.md) |
+| `service-k` | Laravel 13 + Vue 3 SPA: кабинет покупателя на `cabinet.*` — заявка, статусы, позиции и учебный счёт, без входа — см. [service-k/README.md](service-k/README.md) |
 | `reverb` | WebSocket-сервер Laravel Reverb (образ `main-app`), порт `8090` |
 | `shared/sales-outlets-domain` | Локальный Composer-пакет с общей доменной частью торговых точек |
 | `shared/max-messenger` | Локальный Composer-пакет `example/max-messenger`: HTTP-клиент MAX Bot API (`service-b`, `service-c`) |
@@ -104,6 +105,8 @@ SERVICE_F_DB_PASSWORD=<your-local-password>
 
 Создайте `service_f_db` и `service_f_db_testing` во внешнем MySQL (см. [service-f/README.md](service-f/README.md)).
 
+Для `service-k` MySQL не нужен: прототип читает учебный JSON и PDF из `storage/demo/`, SQLite используется только каркасом Laravel (см. [service-k/README.md](service-k/README.md)).
+
 Для `service-g` — отдельная база (не `sail_db`):
 
 ```env
@@ -124,13 +127,13 @@ SERVICE_G_DB_PASSWORD=<your-local-password>
 docker compose up -d --build
 ```
 
-Поднимаются `main-app`, `service-a`, `service-b`, `service-b-queue`, `service-c`, `yandex-parser`, `service-d`, `service-d-queue`, `service-e`, `service-j`, `service-f`, `service-g`, `service-g-nuxt`, `service-i`, `reverb`, `redis`, `mailhog`, `gateway`.
+Поднимаются `main-app`, `service-a`, `service-b`, `service-b-queue`, `service-c`, `yandex-parser`, `service-d`, `service-d-queue`, `service-e`, `service-j`, `service-f`, `service-g`, `service-g-nuxt`, `service-i`, `service-k`, `reverb`, `redis`, `mailhog`, `gateway`.
 
 ### 3. Ключи приложений
 
 `main-app` создаёт `.env` из `.env.example` при сборке образа; при старте `entrypoint.sh` генерирует `APP_KEY` и Passport-ключи, если они отсутствуют.
 
-Для `service-a`, `service-b`, `service-c`, `service-d`, `service-f` и `service-g` при пустом `.env`:
+Для `service-a`, `service-b`, `service-c`, `service-d`, `service-f`, `service-g` и `service-k` при пустом `.env`:
 
 ```bash
 docker compose exec service-a php artisan key:generate
@@ -139,6 +142,7 @@ docker compose exec service-c php artisan key:generate
 docker compose exec service-d php artisan key:generate
 docker compose exec service-f php artisan key:generate
 docker compose exec service-g php artisan key:generate
+docker compose exec service-k php artisan key:generate
 ```
 
 ### 4. Миграции
@@ -226,12 +230,14 @@ docker compose up -d main-app
 | `service-g` напрямую (Laravel API) | `http://localhost:8088` |
 | `service-g-nuxt` напрямую | `http://localhost:3000` |
 | `service-i` напрямую | `http://localhost:8089` |
+| `service-k` напрямую | `http://localhost:8091` |
 | `service-d` через gateway (субдомен) | `http://yandexmaps.localhost:8080` (нужна запись в `/etc/hosts`) |
 | `service-f` через gateway (субдомен) | `http://urlshort.localhost:8080` (Host-based routing в gateway) |
 | `service-g` через gateway (субдомен) | `http://listtodo.localhost:8080` (Nuxt UI + `/api` → Laravel) |
 | `service-i` через gateway (субдомен) | `http://mstroy.localhost:8080` (MStroy Frontend SPA) |
+| `service-k` через gateway (субдомен) | `http://cabinet.localhost:8080` (кабинет покупателя, без входа; при необходимости запись в `/etc/hosts`) |
 | Laravel Reverb (WebSocket) | `ws://localhost:8090` (порт `REVERB_EXTERNAL_PORT`) |
-| Vite dev server | `http://localhost:5173` (`main-app`), `5174` (`service-c`), `5175` (`service-d`) |
+| Vite dev server | `http://localhost:5173` (`main-app`), `5174` (`service-c`), `5175` (`service-d`), `5176` (`service-k`) |
 | MailHog | `http://localhost:8025` |
 | Redis | `localhost:6379` |
 
@@ -425,7 +431,7 @@ EloquentSalesOutletsReportJobRepository (create / updateStatus)
 - `/api/e/...`
 - `/api/j/...`
 
-Остальные пути через gateway идут в `main-app` без проверки Bearer на уровне nginx (включая статику SPA `/objects-sales-outlets-4/`). `service-d` и `service-f` — host-based routing на субдоменах без `auth_request`.
+Остальные пути через gateway идут в `main-app` без проверки Bearer на уровне nginx (включая статику SPA `/objects-sales-outlets-4/`). `service-d`, `service-f`, `service-g`, `service-i` и `service-k` — host-based routing на субдоменах без `auth_request`.
 
 В `main-app` после web-login создаётся Passport-токен и сохраняется в сессии. Текущий токен:
 
@@ -598,6 +604,8 @@ Workflow `.github/workflows/ci.yml` запускается на `push` и `pull_
 | `backend-tests` | Docker Compose с overlay `docker-compose.ci.yml`, внутренний MySQL, `composer install` в сервисах, затем `./scripts/test-services.sh all` (включая `service-e`, `service-f`, `service-g`, `service-j`) |
 
 `service-i` в CI **не** запускается (ни style/build, ни backend-tests) — проверки только локально / в контейнере `service-i`.
+
+`service-k` в CI тоже **не** входит: Pint, frontend-build и backend-tests для прототипа кабинета выполняются локально / в контейнере `service-k`.
 
 Локально воспроизвести CI-контур тестов:
 
@@ -870,6 +878,7 @@ TEST_DB_PASSWORD=<your-local-password> \
 - `service-f` — URL shortener на субдомене `urlshort.*`, Filament `/admin`; БД `service_f_db`; см. [service-f/README.md](service-f/README.md).
 - `service-g` — To-Do List (каркас): Laravel API + Nuxt 3 на `listtodo.localhost`, Sanctum; БД `service_g_db`; см. [service-g/README.md](service-g/README.md).
 - `service-i` — MStroy Frontend: Vue 3 + TreeStore + AgGrid на `:8089` / `mstroy.localhost`; runtime nginx без Node; см. [service-i/README.md](service-i/README.md).
+- `service-k` — кабинет покупателя: Vue 3 SPA на `:8091` / `cabinet.*`, учебная заявка из JSON, скачивание PDF-счёта, без входа и без очереди; см. [service-k/README.md](service-k/README.md).
 - `reverb` — отдельный контейнер на базе образа `main-app`, порт `8090`; для браузера в `.env` указывайте `VITE_REVERB_HOST=localhost`, внутри сети Docker — `REVERB_HOST=reverb`.
 - `nginx-gateway/auth.lua` не используется: `access_by_lua_file` в `nginx.conf` закомментирован.
 - `PASSPORT_CLIENT_SECRET` в gateway нужен только при схеме OAuth client credentials на стороне gateway; для текущего `auth_request` secret не обязателен при первом запуске.
